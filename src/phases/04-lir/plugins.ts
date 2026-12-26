@@ -550,14 +550,15 @@ export function createMirToLirPass(
       return exprNode.id
     }
 
-    const lowerChildren = (nodeIds: readonly GraphNodeId[], parentReg: RegId | '$parent'): void => {
+    const lowerChildren = (rawNodeIds: readonly GraphNodeId[], parentReg: RegId | '$parent'): void => {
+      const nodeIds = rawNodeIds.filter(id => graph.get(id)?.kind !== 'hir.Symbol')
       const isExclusive = parentReg !== '$parent' && nodeIds.length === 1
 
       for (let i = 0; i < nodeIds.length; i++) {
         const childId = nodeIds[i]
         const childNode = graph.get(childId)
 
-        if (!childNode) continue
+        if (!childNode || childNode.kind === 'hir.Symbol') continue
 
         let capturedDstReg: RegId | undefined
 
@@ -625,6 +626,20 @@ export function createMirToLirPass(
       const { code } = node.props as MirRawJsProps
       const lirRaw = ctx.add('LIR', 'lir.RawJs', { code })
       ctx.replace(node.id, lirRaw.id)
+    },
+  })
+
+  const LowerImportToLirRule = new Rule<'mir.Import'>({
+    name: 'LowerMirImport',
+    description: 'Переносит mir.Import в lir.Import для эмита в заголовок модуля',
+    targetKind: 'mir.Import',
+    inputInvariants: [],
+    outputInvariants: [],
+    when: () => true,
+    apply: (node, ctx) => {
+      const lirImp = ctx.add('LIR', 'lir.Import', { ...(node.props as Record<string, unknown>) })
+
+      ctx.replace(node.id, lirImp.id)
     },
   })
 
@@ -701,6 +716,6 @@ export function createMirToLirPass(
     name: 'LowerMirToLirPass',
     strategy: 'once',
     maximumIterations: 1,
-    rules: [LowerRawJsToLirRule, LowerRecursiveComponentScopeRule, LowerRootMirScopeRule, CleanupRemainingMirRule],
+    rules: [LowerImportToLirRule, LowerRawJsToLirRule, LowerRecursiveComponentScopeRule, LowerRootMirScopeRule, CleanupRemainingMirRule],
   })
 }

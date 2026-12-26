@@ -75,6 +75,12 @@ export function createInlineComponentRule(inlineCtx: InlineContext): Rule<'hir.C
 
       const remap = new Map<GraphNodeId, GraphNodeId>()
 
+      const parentId = ctx.getParentOf(callNode.id)
+
+      if (!parentId) {
+        throw new Error(`[InlineComponentCall] Call node #${callNode.id} has no parent`)
+      }
+
       // 1. Подготавливаем символы параметров и локалов (Zero-Copy или клонирование)
       const prepareSymbol = (oldSymId: GraphNodeId): GraphNodeId => {
         if (isSingleCall) return oldSymId
@@ -100,6 +106,42 @@ export function createInlineComponentRule(inlineCtx: InlineContext): Rule<'hir.C
 
       for (const localId of locals) {
         prepareSymbol(localId)
+      }
+
+      // 1.1. Клонируем реактивные переменные компонента ($define($self, ...)) и переносим в родительский hir.Scope
+      // 1.1. Клонируем реактивные переменные компонента ($define($self, ...)) и перепривязываем к контексту родителя
+      let curScopeId: GraphNodeId | undefined = parentId
+      let parentCtxId: GraphNodeId | undefined
+
+      while (curScopeId !== undefined) {
+        const sNode = ctx.get(curScopeId)
+        const cId = (sNode?.props as { contextSymbolId?: GraphNodeId } | undefined)?.contextSymbolId
+
+        if (cId !== undefined) {
+          parentCtxId = cId
+          break
+        }
+
+        curScopeId = ctx.getParentOf(curScopeId)
+      }
+
+      const targetScopeId = curScopeId ?? parentId
+
+      for (const childId of [...ctx.getChildrenOf(bodyScopeId)]) {
+        const child = ctx.get(childId)
+
+        if (child?.kind === 'hir.Symbol' && (child.props as HirSymbolProps).kind === 'reactive_var') {
+          const symId = prepareSymbol(childId)
+          ctx.appendNode(targetScopeId, symId)
+
+          if (parentCtxId !== undefined) {
+            for (const oldCtx of [...ctx.getTargetsOf(symId, 'binds_to')]) {
+              ctx.unlink(symId, oldCtx, 'binds_to')
+            }
+
+            ctx.link(symId, parentCtxId, 'binds_to')
+          }
+        }
       }
 
       // 2. Связываем переданные аргументы вызова с параметрами компонента
@@ -137,13 +179,8 @@ export function createInlineComponentRule(inlineCtx: InlineContext): Rule<'hir.C
       }
 
       // 4. Вставляем тело компонента на место вызова <Comp />
-      const parentId = ctx.getParentOf(callNode.id)
+      const rootTemplateChildren = [...ctx.getChildrenOf(bodyScopeId)].filter(id => ctx.get(id)?.kind !== 'hir.Symbol')
 
-      if (!parentId) {
-        throw new Error(`[InlineComponentCall] Call node #${callNode.id} has no parent`)
-      }
-
-      const rootTemplateChildren = [...ctx.getChildrenOf(bodyScopeId)]
 
       if (isSingleCall) {
         // Zero-Copy: переносим готовые узлы прямо перед callNode

@@ -213,7 +213,10 @@ describe('Stillflow Production Codegen + Specialized Helpers + Fenwick PMA (jsdo
     rows.attach(initialData)
 
     const container = document.createElement('div')
-    const bundle = instantiateProductionBundle(result.code, helpersCode, { rows_1: rows })
+    const bundle = instantiateProductionBundle(result.code, helpersCode, {})
+
+    bundle.__set('rows_1', rows)
+
     const update = bundle.mount_app(container)
 
     const tbody = container.querySelector('tbody')!
@@ -302,10 +305,11 @@ describe('Stillflow Production Codegen + Specialized Helpers + Fenwick PMA (jsdo
     const items = createMockFlushableCollection()
     items.attach([{ name: 'First' }, { name: 'Second' }])
     const container = document.createElement('div')
-    const bundle = instantiateProductionBundle(result.code, helpersCode, {
-      items_2: items,
-      lastClicked_1: '',
-    })
+    const bundle = instantiateProductionBundle(result.code, helpersCode, {})
+
+    bundle.__set('items_2', items)
+    bundle.__set('lastClicked_1', '')
+
     bundle.mount_app(container)
 
     const buttons = container.querySelectorAll('button')
@@ -361,9 +365,10 @@ describe('Stillflow Production Codegen + Specialized Helpers + Fenwick PMA (jsdo
     )
 
     const container = document.createElement('div')
-    const bundle = instantiateProductionBundle(result.code, helpersCode, {
-      counter_3: 0,
-    })
+    const bundle = instantiateProductionBundle(result.code, helpersCode, {})
+
+    bundle.__set('counter_3', 0)
+
     const update = bundle.mount_app(container)
 
     expect(container.querySelector('span')!.textContent).toBe('Value: 0')
@@ -374,5 +379,77 @@ describe('Stillflow Production Codegen + Specialized Helpers + Fenwick PMA (jsdo
     update(0x7fffffff)
 
     expect(container.querySelector('span')!.textContent).toBe('Value: 5')
+  })
+
+  it('4. Эмитит внешние импорты, поднимает $root/$self на уровень модуля и обновляет DOM по клику', async () => {
+    const env = createVirtualEnv({
+      '/entry.tsx': `
+        import { createSeed } from 'external:seed';
+
+        $define($root, globalBase, createSeed(10));
+
+        function CounterBtn(step) {
+          $define($self, count, globalBase);
+
+          return (
+            <button class="cnt-btn" onclick={() => { count += step; }}>
+              Count: {count}
+            </button>
+          );
+        }
+
+        $(
+          <div>
+            <CounterBtn step={1} />
+            <CounterBtn step={5} />
+          </div>
+        );
+      `,
+    })
+
+    const result = await compileProject({
+      entryPath: '/entry.tsx',
+      env,
+      defaultTarget: PROD_DOM_TARGET,
+    })
+
+    // 1. Внешний импорт сгенерирован в самом верху модуля
+    expect(result.code).toContain('import { createSeed } from "external:seed";')
+
+    // 2. Переменные $root и заинлайненные $self объявлены на верхнем уровне модуля
+    expect(result.code).toContain('let globalBase_')
+    expect(result.code).toContain('let count_')
+
+    // 3. В диспетчер __sf_click вшит автоматический вызов __sf_root_update
+    expect(result.code).toContain('__sf_root_update(0x7fffffff)')
+
+    // 4. Проверяем живые клики в DOM без ручного вызова update()
+    const helpersCode = emitSpecializedHelpersModule(
+      result.requiredForHelpers,
+      result.requiredIfHelpers
+    )
+
+    const container = document.createElement('div')
+    const bundle = instantiateProductionBundle(result.code, helpersCode, {
+      createSeed: (base: number) => base,
+    })
+    bundle.mount_app(container)
+
+    console.log(result.code)
+
+    const buttons = container.querySelectorAll('button.cnt-btn')
+    expect(buttons).toHaveLength(2)
+    expect(buttons[0].textContent).toBe('Count:10')
+    expect(buttons[1].textContent).toBe('Count:10')
+
+    // Кликаем по первой кнопке (+1) — DOM должен обновиться сам!
+    buttons[0].dispatchEvent(new MouseEvent('click'))
+    expect(buttons[0].textContent).toBe('Count:11')
+    expect(buttons[1].textContent).toBe('Count:10')
+
+    // Кликаем по второй кнопке (+5) — обновляется только второй инстанс!
+    buttons[1].dispatchEvent(new MouseEvent('click'))
+    expect(buttons[0].textContent).toBe('Count:11')
+    expect(buttons[1].textContent).toBe('Count:15')
   })
 })

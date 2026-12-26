@@ -401,6 +401,7 @@ export function createBuildHirStage(): { pass: RuleSet; spec: Specification } {
         if (types.isImportDeclaration(stmt) || types.isExportAllDeclaration(stmt) || stmt.type.startsWith('TS')) {
           continue
         }
+
         const inner =
           types.isExportNamedDeclaration(stmt) && stmt.declaration
             ? stmt.declaration
@@ -414,14 +415,18 @@ export function createBuildHirStage(): { pass: RuleSet; spec: Specification } {
           types.isIdentifier(inner.expression.callee, { name: '$define' })
         ) {
           const [ctxArg, nameArg, initArg] = inner.expression.arguments
+
           if (types.isIdentifier(nameArg) && types.isExpression(initArg)) {
             const symId = modScope.declare(nameArg.name, {
               kind: 'reactive_var',
               isTainted: true,
               initAst: initArg,
             })
+
             const targetCtxId = types.isIdentifier(ctxArg, { name: '$root' }) ? rootCtxSymId : modScope.resolve('$self')
+
             ctx.link(symId, targetCtxId, 'binds_to')
+
             for (const depId of collectDepsFromAst(initArg, modScope)) {
               ctx.link(symId, depId, 'reads')
             }
@@ -435,44 +440,87 @@ export function createBuildHirStage(): { pass: RuleSet; spec: Specification } {
           types.isIdentifier(inner.expression.callee, { name: '$' })
         ) {
           const jsxArg = inner.expression.arguments[0]
+
           if (types.isJSXElement(jsxArg) || types.isJSXFragment(jsxArg)) {
             const globalScope = ctx.add<string, HirScopeProps & { contextSymbolId: GraphNodeId }>('HIR', 'hir.Scope', {
               scopeKind: 'global',
               contextSymbolId: rootCtxSymId,
             })
+
             lowerJsxChildren([jsxArg], globalScope.id, modScope, ctx)
           }
+
           continue
         }
         // 3. Компонент (функция, возвращающая JSX)
         if (types.isFunctionDeclaration(inner) && inner.id) {
           let jsxReturn: types.JSXElement | types.JSXFragment | null = null
+          const selfDefines: Array<{ name: string; initArg: types.Expression }> = []
+
           for (const s of inner.body.body) {
+            if (
+              types.isExpressionStatement(s) &&
+              types.isCallExpression(s.expression) &&
+              types.isIdentifier(s.expression.callee, { name: '$define' })
+            ) {
+              const [, nameArg, initArg] = s.expression.arguments
+
+              if (types.isIdentifier(nameArg) && types.isExpression(initArg)) {
+                selfDefines.push({ name: nameArg.name, initArg })
+              }
+
+              continue
+            }
+
             if (types.isReturnStatement(s) && s.argument && (types.isJSXElement(s.argument) || types.isJSXFragment(s.argument))) {
               jsxReturn = s.argument
             }
           }
+
           if (jsxReturn) {
             const fnSymId = modScope.resolve(inner.id.name)
             const fnScope = modScope.child()
+            const selfCtxId = fnScope.declare('$self', { kind: 'self_ctx', isTainted: false })
             const params: GraphNodeId[] = []
+
             for (const p of inner.params) {
               if (types.isIdentifier(p)) {
                 params.push(fnScope.declare(p.name, { kind: 'param', isTainted: true }))
               }
             }
+
             const bodyScope = ctx.add<string, HirScopeProps & { params: GraphNodeId[] }>('HIR', 'hir.Scope', {
               scopeKind: 'component',
               params,
             })
+
+            for (const def of selfDefines) {
+              const symId = fnScope.declare(def.name, {
+                kind: 'reactive_var',
+                isTainted: true,
+                initAst: def.initArg,
+              })
+
+              ctx.link(symId, selfCtxId, 'binds_to')
+
+              ctx.appendNode(bodyScope.id, symId)
+
+              for (const depId of collectDepsFromAst(def.initArg, fnScope)) {
+                ctx.link(symId, depId, 'reads')
+              }
+            }
+
             ctx.patch<HirSymbolProps & { bodyScopeId: GraphNodeId }>(fnSymId, {
               isComponent: true,
               bodyScopeId: bodyScope.id,
             })
+
             lowerJsxChildren([jsxReturn], bodyScope.id, fnScope, ctx)
+
             continue
           }
         }
+
         // 4. Остальной верхнеуровневый JS сохраняем в hir.RawJs
         if (types.isStatement(inner)) {
           ctx.add<string, HirRawJsProps>('HIR', 'hir.RawJs', {
@@ -484,6 +532,12 @@ export function createBuildHirStage(): { pass: RuleSet; spec: Specification } {
 
       // Удаляем отработавший hir.Module и его декларации импортов/экспортов
       for (const childId of [...ctx.getChildrenOf(node.id)]) {
+        const child = ctx.get(childId)
+
+        if (child?.kind === 'hir.Import' && (child.props as HirImportProps).status === 'external') {
+          continue
+        }
+
         ctx.remove(childId)
       }
 

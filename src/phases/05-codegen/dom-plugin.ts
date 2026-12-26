@@ -14,13 +14,12 @@ const fmtParent = (parent: RegId | '$parent', reg: (r: RegId) => string): string
 function emitNodeInsert(
   nodeExpr: string,
   parent: RegId | '$parent',
-  hasNextSibling: boolean,
   ctx: CodegenContext
 ): void {
   if (ctx.skipParentInsert) return
 
   const p = fmtParent(parent, ctx.reg)
-  const useBefore = parent === '$parent' && (ctx.spNode.props.needsBefore || hasNextSibling)
+  const useBefore = parent === '$parent' && ctx.spNode.props.needsBefore
 
   if (useBefore) {
     ctx.line(`$before ? ${p}.insertBefore(${nodeExpr}, $before) : ${p}.appendChild(${nodeExpr});`)
@@ -69,7 +68,7 @@ export const domTemplatesCodegenPlugin: CodegenPlugin = {
         emitNavTrie(inst.dst, tmplProps, inst.targets, ctx)
       }
 
-      emitNodeInsert(dst, inst.parent, !inst.append, ctx)
+      emitNodeInsert(dst, inst.parent, ctx)
       return true
     }
 
@@ -121,7 +120,7 @@ export const domElementsCodegenPlugin: CodegenPlugin = {
     if (inst.op === 'CREATE_ELEMENT') {
       const dst = ctx.reg(inst.dst)
       ctx.line(`${dst} = document.createElement(${JSON.stringify(inst.tag)});`)
-      emitNodeInsert(dst, inst.parent, !inst.append, ctx)
+      emitNodeInsert(dst, inst.parent, ctx)
       return true
     }
 
@@ -129,7 +128,7 @@ export const domElementsCodegenPlugin: CodegenPlugin = {
       const dst = ctx.reg(inst.dst)
       ctx.line(`${dst} = document.createTextNode(${ctx.expr(inst.exprId)});`)
 
-      emitNodeInsert(dst, inst.parent, !inst.append, ctx)
+      emitNodeInsert(dst, inst.parent, ctx)
 
       return true
     }
@@ -169,7 +168,7 @@ export const domControlFlowCodegenPlugin: CodegenPlugin = {
         const anchorVar = `_anc_${inst.stateReg}`
         ctx.line(`const ${anchorVar} = document.createComment('');`)
 
-        emitNodeInsert(anchorVar, inst.parent, !isExclusive, ctx)
+        emitNodeInsert(anchorVar, inst.parent, ctx)
 
         ctx.line(`${ctx.reg(inst.stateReg)} = ${helper}(${anchorVar}, ${collCode}, ${driverFn});`)
       }
@@ -202,7 +201,7 @@ export const domControlFlowCodegenPlugin: CodegenPlugin = {
 
         ctx.line(`const ${anchorVar} = document.createComment('');`)
 
-        emitNodeInsert(anchorVar, inst.parent, !isExclusive, ctx)
+        emitNodeInsert(anchorVar, inst.parent, ctx)
 
         ctx.line(`${ctx.reg(inst.stateReg)} = ${helper}(${anchorVar}, [${branchesCode}]);`)
       }
@@ -228,7 +227,7 @@ export const domControlFlowCodegenPlugin: CodegenPlugin = {
       const anchorVar = `_anc_${inst.stateReg}`
 
       ctx.line(`const ${anchorVar} = document.createComment('');`)
-      emitNodeInsert(anchorVar, inst.parent, !inst.isExclusive, ctx)
+      emitNodeInsert(anchorVar, inst.parent, ctx)
       ctx.line(`${ctx.reg(inst.stateReg)} = ${mountHelper}(${p}, ${anchorVar}, () => ${ctx.expr(inst.exprId)});`)
       return true
     }

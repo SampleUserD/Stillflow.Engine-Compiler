@@ -326,6 +326,31 @@ export function createHirToMirStage(loweringCtx: LoweringContext): { pass: RuleS
     },
   })
 
+  const LowerExternalImportRule = new Rule<'hir.Import'>({
+    name: 'LowerExternalImport',
+    description: 'Переносит внешние импорты hir.Import в mir.Import',
+    targetKind: 'hir.Import',
+    inputInvariants: [],
+    outputInvariants: [],
+    when: (node) => (node.props as { status?: string }).status === 'external',
+    apply: (node, ctx) => {
+      const props = node.props as {
+        source?: string
+        specifier?: string
+        importedName?: string
+        localName?: string
+      }
+
+      const mirImp = ctx.add('MIR', 'mir.Import', {
+        specifier: props.specifier ?? props.source ?? '',
+        importedName: props.importedName ?? 'default',
+        localName: props.localName ?? '',
+      })
+
+      ctx.replace(node.id, mirImp.id)
+    },
+  })
+
   // 2. Схлопывание статического поддерева: hir.Element (!hasStructuralDynamics) -> mir.StaticTemplate + mir.SlotBinding[]
   const FoldStaticSubtreeRule = new Rule<'hir.Element'>({
     name: 'FoldStaticSubtree',
@@ -596,6 +621,7 @@ export function createHirToMirStage(loweringCtx: LoweringContext): { pass: RuleS
     strategy: 'once',
     maximumIterations: 1,
     rules: [
+      LowerExternalImportRule,
       LowerScopeRule,
       LowerRawJsRule,
       FoldStaticSubtreeRule,

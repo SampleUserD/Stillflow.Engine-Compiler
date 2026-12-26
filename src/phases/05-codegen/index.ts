@@ -1,5 +1,5 @@
+import { generate, types } from '@babel/core'
 import { GraphNode, GraphNodeId, GraphView } from '@/core/graph'
-import { HirRawJsProps, HirSymbolProps } from '../02-hir/types'
 import {
   LirExprProps,
   LirGuardDirtyProps,
@@ -28,7 +28,8 @@ export function generateModuleCodeFromGraph(
   uid: number,
   defaultTarget: TargetCodegenDefinition,
   targetsByBackend: ReadonlyMap<string, TargetCodegenDefinition>,
-  mangleSymbol: (symId: GraphNodeId) => string
+  mangleSymbol: (symId: GraphNodeId) => string,
+  rewriteExpr?: (ast: types.Expression, scopeNodeId: GraphNodeId) => string
 ): GeneratedModuleOutput {
   const lines: string[] = []
   let indent = 0
@@ -52,7 +53,15 @@ export function generateModuleCodeFromGraph(
 
   const resolveExpr = (exprId: GraphNodeId): string => {
     const node = graph.get(exprId)
+
     return node?.kind === 'lir.Expr' ? (node.props as LirExprProps).code : 'undefined'
+  }
+
+  const formatInitAst = (ast: types.Expression | undefined, scopeNodeId: GraphNodeId): string => {
+    if (!ast) return 'undefined'
+    if (rewriteExpr) return rewriteExpr(ast, scopeNodeId)
+
+    return generate(ast, { compact: true }).code
   }
 
   const getSortedPlugins = (backend: string): readonly CodegenPlugin[] => {
@@ -71,6 +80,55 @@ export function generateModuleCodeFromGraph(
 
   if (templates.length > 0) line(String())
 
+  // 2. Реактивные переменные уровня модуля ($root и статически заинлайненные $self)
+  const isModuleScopedReactiveVar = (symId: GraphNodeId): boolean => {
+    const ctxTargetId = graph.getTargetsOf(symId, 'binds_to')[0]
+    if (ctxTargetId === undefined) return true
+
+    const ctxNode = graph.get(ctxTargetId)
+    if ((ctxNode?.props as { kind?: string } | undefined)?.kind === 'root_ctx') {
+      return true
+    }
+
+    for (const spNode of graph.getNodesByKind('lir.SubProgram')) {
+      const spProps = spNode.props as LirSubProgramProps
+      if (spProps.contextSymbolId === ctxTargetId) {
+        if (
+          spProps.kind === 'loop-item' ||
+          spProps.kind === 'soa-driver' ||
+          spProps.kind === 'component'
+        ) {
+          return false
+        }
+      }
+    }
+
+    return true
+  }
+
+  let hasModuleVars = false
+
+  for (const symNode of graph.getNodesByKind('hir.Symbol')) {
+    const symProps = symNode.props as {
+      kind?: string
+      initAst?: types.Expression
+    }
+
+    if (symProps.kind !== 'reactive_var') continue
+
+    if (!isModuleScopedReactiveVar(symNode.id)) continue
+
+    const varName = mangleSymbol(symNode.id)
+    const initCode = formatInitAst(symProps.initAst, symNode.id)
+
+    line(`let ${varName} = ${initCode};`)
+
+    hasModuleVars = true
+  }
+
+  if (hasModuleVars) line(String())
+
+  // 3. Верхнеуровневый JS-код модуля (lir.RawJs)
   for (const rawNode of graph.getNodesByKind('lir.RawJs')) {
     const code = (rawNode.props as { code?: string }).code
 
@@ -80,7 +138,7 @@ export function generateModuleCodeFromGraph(
     }
   }
 
-  // 2. Плоский вывод всех LIR-подпрограмм (Lambda Lifting)
+  // 4. Плоский вывод всех LIR-подпрограмм (Lambda Lifting)
   const subprograms = Array.from(graph.getNodesByKind('lir.SubProgram')) as GraphNode<
     'lir.SubProgram',
     LirSubProgramProps
@@ -122,7 +180,6 @@ export function generateModuleCodeFromGraph(
       for (const p of plugins) {
         if (p.mount?.(inst, activeCtx)) return
       }
-
       throw new Error(`[Codegen] No plugin handled mount op "${inst.op}" in backend "${sp.backend}"`)
     }
 
@@ -130,7 +187,6 @@ export function generateModuleCodeFromGraph(
       for (const p of plugins) {
         if (p.patch?.(inst, activeCtx)) return
       }
-
       throw new Error(`[Codegen] No plugin handled patch op "${inst.op}" in backend "${sp.backend}"`)
     }
 
@@ -138,7 +194,6 @@ export function generateModuleCodeFromGraph(
       for (const p of plugins) {
         if (p.unmount?.(inst, activeCtx)) return
       }
-
       throw new Error(`[Codegen] No plugin handled unmount op "${inst.op}" in backend "${sp.backend}"`)
     }
 
@@ -149,15 +204,37 @@ export function generateModuleCodeFromGraph(
     }
 
     const sigParts: string[] = ['$parent']
-
     if (sp.needsBefore) sigParts.push('$before')
-
     sigParts.push(...sp.ownParams.map(mangleSymbol), ...sp.capturedParams.map(mangleSymbol))
 
     const isEntry = sp.kind === 'root'
     const fnHeader = isEntry ? `export function mount_app` : `function ${spFn(uid, spNode.id)}`
 
     block(`${fnHeader}(${sigParts.join(', ')})`, () => {
+      // Локальные $self-переменные для динамических инстансов (циклы и рекурсивные компоненты)
+      if (
+        sp.kind === 'loop-item' ||
+        sp.kind === 'soa-driver' ||
+        sp.kind === 'component'
+      ) {
+        for (const symNode of graph.getNodesByKind('hir.Symbol')) {
+          const symProps = symNode.props as {
+            kind?: string
+            initAst?: types.Expression
+          }
+
+          if (symProps.kind !== 'reactive_var') continue
+
+          const ctxTargetId = graph.getTargetsOf(symNode.id, 'binds_to')[0]
+
+          if (ctxTargetId === sp.contextSymbolId) {
+            const varName = mangleSymbol(symNode.id)
+            const initCode = formatInitAst(symProps.initAst, symNode.id)
+            line(`let ${varName} = ${initCode};`)
+          }
+        }
+      }
+
       if (sp.registerCount > 0) {
         const regs = Array.from({ length: sp.registerCount }, (_, r) => `_r${r}`)
         line(`let ${regs.join(', ')};`)
@@ -165,7 +242,6 @@ export function generateModuleCodeFromGraph(
 
       for (const opId of graph.getTargetsOf(spNode.id, 'mount_op')) {
         const opNode = graph.get(opId)
-
         if (opNode?.kind === 'lir.MountOp') {
           dispatchMount((opNode.props as LirMountOpProps).instruction, ctx)
         }
@@ -173,18 +249,15 @@ export function generateModuleCodeFromGraph(
 
       const emitPatchNode = (nodeId: GraphNodeId): void => {
         const node = graph.get(nodeId)
-
         if (!node) return
 
         if (node.kind === 'lir.GuardDirty') {
           const guard = node.props as LirGuardDirtyProps
-
           block(`if (_dirty & ${guard.mask})`, () => {
             for (const childId of graph.getChildrenOf(nodeId)) {
               emitPatchNode(childId)
             }
           })
-
           return
         }
 
@@ -203,14 +276,12 @@ export function generateModuleCodeFromGraph(
         for (const p of paramNames) {
           line(`${p} = __next_${p};`)
         }
-
         for (const pid of graph.getTargetsOf(spNode.id, 'patch_op')) {
           emitPatchNode(pid)
         }
       }, ';')
 
       const unmountOpIds = graph.getTargetsOf(spNode.id, 'unmount_op')
-
       if (unmountOpIds.length > 0) {
         block(`_update.unmount = () =>`, () => {
           for (let i = unmountOpIds.length - 1; i >= 0; i--) {
@@ -222,48 +293,52 @@ export function generateModuleCodeFromGraph(
         }, ';')
       }
 
+      if (isEntry) {
+        line('__sf_root_update = _update;')
+      }
+
       line('return _update;')
     })
 
     line(String())
   }
 
-  // 3. Верхнеуровневый JS (hir.RawJs) + подстановка фабрик локальных $(...) скоупов
-  const rawJsNodes = Array.from(graph.getNodesByKind('hir.RawJs')).sort(
-    (a, b) => (a.props as HirRawJsProps).order - (b.props as HirRawJsProps).order
-  )
+  // 5. Заголовок файла (внешние импорты, синтезированные хелперы и expando-диспетчеры событий)
+  const imports: string[] = []
+  const namedByPkg = new Map<string, Set<string>>()
 
-  const topLevelLines: string[] = []
-
-  for (const rawNode of rawJsNodes) {
-    let code = (rawNode.props as HirRawJsProps).code
-
-    for (const targetId of graph.getTargetsOf(rawNode.id, 'binds_to')) {
-      const target = graph.get(targetId)
-      if (target?.kind === 'lir.SubProgram') {
-        const subSp = target.props as LirSubProgramProps
-        const selfName = mangleSymbol(subSp.contextSymbolId)
-        const caps =
-          subSp.capturedParams.length > 0
-            ? `, ${subSp.capturedParams
-              .map((symId) => {
-                const symInfo = graph.get(symId)?.props as HirSymbolProps | undefined
-                const name = mangleSymbol(symId)
-                return symInfo?.kind === 'binding' ? `() => ${name}` : name
-              })
-              .join(', ')}`
-            : ''
-
-        const factoryCode = `(($p, $b) => { ${selfName} = ${spFn(uid, target.id)}($p, $b, (d) => ${selfName}?.(d)${caps}); return ${selfName}; })`
-        code = code.replace(`__SF_LOCAL_SCOPE__(${target.id})`, factoryCode)
-      }
+  for (const impNode of graph.getNodesByKind('lir.Import')) {
+    const imp = impNode.props as {
+      status?: string
+      source?: string
+      specifier?: string
+      importedName?: string
+      localName?: string
     }
 
-    topLevelLines.push(code)
+    const pkg = imp.source ?? imp.specifier
+
+    if (!pkg || !imp.localName) continue
+
+    if (imp.importedName === 'default') {
+      imports.push(`import ${imp.localName} from ${JSON.stringify(pkg)};`)
+    } else if (imp.importedName === '*') {
+      imports.push(`import * as ${imp.localName} from ${JSON.stringify(pkg)};`)
+    } else {
+      const spec =
+        imp.importedName && imp.importedName !== imp.localName
+          ? `${imp.importedName} as ${imp.localName}`
+          : imp.localName
+      const set = namedByPkg.get(pkg) ?? new Set<string>()
+      set.add(spec)
+      namedByPkg.set(pkg, set)
+    }
   }
 
-  // 4. Заголовок файла (импорты синтезированных хелперов и рантайма + диспетчеры событий)
-  const imports: string[] = []
+  for (const [pkg, specs] of namedByPkg) {
+    imports.push(`import { ${Array.from(specs).join(', ')} } from ${JSON.stringify(pkg)};`)
+  }
+
   const specialized = [
     ...Array.from(requiredForHelpers).map((f) => `__for_${f}`),
     ...Array.from(requiredIfHelpers).map((f) => `__if_${f}`),
@@ -281,15 +356,23 @@ export function generateModuleCodeFromGraph(
     )
   }
 
-  const sfDispatchers = Array.from(requiredSfEvents).map(
-    (ev) => `function __sf_${ev}(e) { return this.$$${ev}(e, this.$$${ev}_d); }`
-  )
+  const sfDispatchers: string[] = []
+
+  if (requiredSfEvents.size > 0) {
+    sfDispatchers.push('let __sf_root_update = null;')
+
+    for (const ev of requiredSfEvents) {
+      sfDispatchers.push(
+        `function __sf_${ev}(e) { const _res = this.$$${ev}(e, this.$$${ev}_d); if (__sf_root_update) __sf_root_update(0x7fffffff); return _res; }`
+      )
+    }
+  }
 
   const headerParts = [...imports, ...sfDispatchers]
   const header = headerParts.length > 0 ? `${headerParts.join('\n')}\n\n` : ''
 
   return {
-    code: `${header}${lines.join('\n')}\n\n${topLevelLines.join('\n')}`,
+    code: `${header}${lines.join('\n')}`,
     requiredForHelpers,
     requiredIfHelpers,
     requiredRuntimeHelpers,

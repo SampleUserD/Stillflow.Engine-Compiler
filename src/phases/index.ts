@@ -104,6 +104,8 @@ function resolveSymbolInNodeContext(
   startNodeId: GraphNodeId,
   name: string
 ): GraphNodeId | undefined {
+  const stepUp = (id: GraphNodeId): GraphNodeId | undefined => graph.getParentOf(id) ?? graph.getSourcesOf(id, 'binds_to')[0]
+
   for (const depId of graph.getTargetsOf(startNodeId, 'reads')) {
     const dep = graph.get(depId)
 
@@ -158,7 +160,7 @@ function resolveSymbolInNodeContext(
       }
     }
 
-    cur = graph.getParentOf(cur)
+    cur = stepUp(cur)
   }
 
   for (const sym of graph.getNodesByKind('hir.Symbol')) {
@@ -630,7 +632,8 @@ export async function compileProject(options: CompileOptions): Promise<CompileRe
     uid,
     defaultCodegenTarget,
     codegenTargetsByBackend,
-    mangleSymbol
+    mangleSymbol,
+    (ast, scopeNodeId) => mirLoweringEnv.compileExpression(ast, scopeNodeId, graph).code
   )
 
   return {

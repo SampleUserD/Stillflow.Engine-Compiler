@@ -267,7 +267,6 @@ function instantiateCompiledModule(code: string, initialState: Record<string, un
   `
 
   const factory = new Function(
-    ...stateKeys,
     `${runtimePrelude}\n${runnableBody}\nreturn { mount_app, __setState: (k, v) => eval(k + ' = v') };`
   )
 
@@ -351,7 +350,10 @@ describe('Stillflow Real DOM Execution (jsdom)', () => {
     }
 
     const container = document.createElement('div')
-    const mod = instantiateCompiledModule(code, { tree_1: initialTree })
+    const mod = instantiateCompiledModule(code, {})
+
+    mod.__setState('tree_1', initialTree)
+
     const update = mod.mount_app(container)
 
     const spansBefore = Array.from(container.querySelectorAll('span')).map((el) => el.textContent)
@@ -398,12 +400,13 @@ describe('Stillflow Real DOM Execution (jsdom)', () => {
     })
 
     const container = document.createElement('div')
-    const mod = instantiateCompiledModule(code, {
-      rows_1: [
-        { id: 1, label: 'Alpha' },
-        { id: 2, label: 'Beta' },
-      ],
-    })
+    const mod = instantiateCompiledModule(code, {})
+
+    mod.__setState('rows_1', [
+      { id: 1, label: 'Alpha' },
+      { id: 2, label: 'Beta' },
+    ])
+
     const update = mod.mount_app(container)
 
     const tbody = container.querySelector('tbody')!
