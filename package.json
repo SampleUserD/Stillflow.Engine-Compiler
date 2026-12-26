@@ -1,0 +1,58 @@
+{
+  "name": "@stillflow/compiler",
+  "version": "0.1.0",
+  "description": "Deterministic IDEF0 / Design-by-Contract graph compiler for Virtual DOM-free UI engines",
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/phases/index.d.ts",
+      "import": "./dist/phases/index.js"
+    },
+    "./vite": {
+      "types": "./dist/vite-plugin.d.ts",
+      "import": "./dist/vite-plugin.js"
+    }
+  },
+  "keywords": [
+    "compiler",
+    "graph-rewriting",
+    "idef0",
+    "vite-plugin",
+    "soa",
+    "stillflow",
+    "no-vdom"
+  ],
+  "license": "MIT",
+  "main": "./dist/phases/index.js",
+  "types": "./dist/phases/index.d.ts",
+  "scripts": {
+    "build": "vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "prepublishOnly": "npm run typecheck && npm test && npm run build"
+  },
+  "dependencies": {
+    "@babel/core": "^8.1.9"
+  },
+  "peerDependencies": {
+    "vite": ">=6.0.0"
+  },
+  "peerDependenciesMeta": {
+    "vite": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "jsdom": "^31.3.0",
+    "vite": "^8.4.6",
+    "vite-plugin-dts": "^5.1.2",
+    "vitest": "^5.1.2"
+  }
+}

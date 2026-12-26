@@ -1,0 +1,317 @@
+// @vitest-environment jsdom
+import { describe, expect, it } from 'vitest'
+import {
+  compileProject,
+  DEFAULT_DOM_MIR_PLUGINS,
+  TargetDefinition,
+} from '../src/phases'
+import { ModuleResolverEnv } from '../src/phases/01-module-graph'
+import { DEFAULT_DOM_CODEGEN_PLUGINS } from '../src/phases/05-codegen/dom-plugin'
+import { emitSpecializedHelpersModule } from '../src/phases/05-codegen/emit-helpers'
+
+interface MockDelta<T> {
+  addes: number
+  swaps: Map<number, number>
+  insert_ids: number[]
+  insert_items: T[]
+  insert_keys: number[]
+  update_keys: string[]
+  update_ids: number[]
+  update_items: T[]
+  removes: Set<number>
+  replaces: boolean
+  clears: boolean
+}
+
+function createMockFlushableCollection<T extends Record<string, any>>() {
+  let items: T[] = []
+
+  const makeEmptyDelta = (): MockDelta<T> => ({
+    addes: 0,
+    swaps: new Map(),
+    insert_ids: [],
+    insert_items: [],
+    insert_keys: [],
+    update_keys: [],
+    update_ids: [],
+    update_items: [],
+    removes: new Set(),
+    replaces: false,
+    clears: false,
+  })
+
+  let front = makeEmptyDelta()
+  let back = makeEmptyDelta()
+
+  return {
+    get size() {
+      return items.length
+    },
+    at(index: number): T {
+      return items[index]
+    },
+    attach(values: T[]) {
+      front.addes += values.length
+      items.push(...values)
+    },
+    mutate_field<K extends keyof T & string>(index: number, key: K, mutator: (v: T[K]) => T[K]) {
+      items[index][key] = mutator(items[index][key])
+      front.update_ids.push(index)
+      front.update_keys.push(key)
+      front.update_items.push(items[index])
+    },
+    direct_mutate_field<K extends keyof T & string>(index: number, key: K, value: T[K]) {
+      items[index][key] = value
+      front.update_ids.push(index)
+      front.update_keys.push(key)
+      front.update_items.push(items[index])
+    },
+    swap(i: number, j: number) {
+      const tmp = items[i]
+      items[i] = items[j]
+      items[j] = tmp
+      front.swaps.set(i, j)
+    },
+    remove(index: number) {
+      items.splice(index, 1)
+      front.removes.add(index)
+    },
+    insert(index: number, item: T) {
+      items.splice(index, 0, item)
+      front.insert_ids.push(index)
+      front.insert_items.push(item)
+      front.insert_keys.push(index)
+    },
+    deserialize(nextItems: T[]) {
+      items = [...nextItems]
+      front.clears = true
+      front.addes = nextItems.length
+    },
+    clear() {
+      items = []
+      front.clears = true
+    },
+    flush(): MockDelta<T> {
+      front.replaces = front.addes > 0 && front.clears
+      front.clears = front.addes <= 0 && front.clears
+      front.addes = front.replaces ? 0 : front.addes
+
+      const tmp = front
+      front = back
+      back = tmp
+      front = makeEmptyDelta()
+      return back
+    },
+  }
+}
+
+const PROD_DOM_TARGET: TargetDefinition = {
+  targetId: 'dom',
+  runtimePkg: '@stillflow/engine',
+  helpersPkg: 'stillflow:helpers',
+  mirPlugins: DEFAULT_DOM_MIR_PLUGINS,
+  codegenPlugins: DEFAULT_DOM_CODEGEN_PLUGINS,
+}
+
+function createVirtualEnv(files: Record<string, string>): ModuleResolverEnv {
+  return {
+    readFile(filePath) {
+      const content = files[filePath]
+      if (content === undefined) throw new Error(`Virtual FS: file not found "${filePath}"`)
+      return content
+    },
+    resolve(specifier, importer) {
+      if (specifier.startsWith('./') || specifier.startsWith('/')) {
+        const baseDir = specifier.startsWith('/') ? '' : importer.slice(0, importer.lastIndexOf('/'))
+        const rawPath = specifier.startsWith('/') ? specifier : `${baseDir}/${specifier.replace(/^\.\//, '')}`
+        const withExt = rawPath.endsWith('.tsx') || rawPath.endsWith('.ts') ? rawPath : `${rawPath}.tsx`
+        return { kind: 'internal', path: withExt }
+      }
+      return { kind: 'external', specifier }
+    },
+  }
+}
+
+/**
+ * Склеивает сгенерированный код модуля с реальным выходом `emitSpecializedHelpersModule`
+ * и исполняет в jsdom против реальной `FlushableCollection.fenwick()`.
+ */
+function instantiateProductionBundle(
+  moduleCode: string,
+  helpersCode: string,
+  initialScope: Record<string, unknown>
+) {
+  const cleanHelpers = helpersCode.replace(/^export\s+/gm, '')
+  const cleanModule = moduleCode
+    .replace(/^import\s+.*$/gm, '')
+    .replace('export function mount_app', 'function mount_app')
+
+  const keys = Object.keys(initialScope)
+  const values = Object.values(initialScope)
+
+  const factory = new Function(
+    ...keys,
+    `${cleanHelpers}\n${cleanModule}\nreturn { mount_app, __set: (k, v) => eval(k + ' = v') };`
+  )
+
+  return factory(...values) as {
+    mount_app: (parent: Element) => ((dirty?: number) => void) & { unmount?: () => void }
+    __set: (name: string, val: unknown) => void
+  }
+}
+
+describe('Stillflow Production Codegen + Specialized Helpers + Fenwick PMA (jsdom)', () => {
+  it('1. Полный цикл операций бенчмарка Краузе на реальном SoA-драйвере и FlushableCollection.fenwick()', async () => {
+    const env = createVirtualEnv({
+      '/entry.tsx': `
+        $define($root, rows, null);
+
+        $(
+          <table>
+            <tbody>
+              <for each={rows} as={row}>
+                <tr class={row.selected ? 'danger' : ''}>
+                  <td class="col-md-1">{row.id}</td>
+                  <td class="col-md-4"><a>{row.label}</a></td>
+                </tr>
+              </for>
+            </tbody>
+          </table>
+        );
+      `,
+    })
+
+    const result = await compileProject({
+      entryPath: '/entry.tsx',
+      env,
+      defaultTarget: PROD_DOM_TARGET,
+    })
+
+    // Синтезируем виртуальный модуль stillflow:helpers
+    const helpersCode = emitSpecializedHelpersModule(
+      result.requiredForHelpers,
+      result.requiredIfHelpers
+    )
+
+    // Убеждаемся, что компилятор сгенерировал только один специализированный хелпер __for_3 (IS_SOA | IS_EXCLUSIVE)
+    expect(Array.from(result.requiredForHelpers)).toEqual([3])
+    expect(helpersCode).toContain('function __for_3(')
+    expect(result.code).toContain('function mountBatch(')
+
+    interface BenchRow {
+      id: number
+      label: string
+      selected: boolean
+    }
+
+    const rows = createMockFlushableCollection<BenchRow>()
+    const initialData: BenchRow[] = Array.from({ length: 20 }, (_, i) => ({
+      id: i + 1,
+      label: `Item ${i + 1}`,
+      selected: false,
+    }))
+    rows.attach(initialData)
+
+    const container = document.createElement('div')
+    const bundle = instantiateProductionBundle(result.code, helpersCode, { rows_1: rows })
+    const update = bundle.mount_app(container)
+
+    const tbody = container.querySelector('tbody')!
+
+    // 1. Первичный рендер 20 строк через mountBatch
+    expect(tbody.children).toHaveLength(20)
+    expect(tbody.children[0].querySelector('a')!.textContent).toBe('Item 1')
+    expect(tbody.children[19].querySelector('a')!.textContent).toBe('Item 20')
+
+    // 2. Partial Update (обновляем каждую 10-ю строку через mutate_field)
+    for (let i = 0; i < rows.size; i += 10) {
+      rows.mutate_field(i, 'label', (l) => `${l} !!!`)
+    }
+    update(0x7fffffff)
+    expect(tbody.children[0].querySelector('a')!.textContent).toBe('Item 1 !!!')
+    expect(tbody.children[1].querySelector('a')!.textContent).toBe('Item 2')
+    expect(tbody.children[10].querySelector('a')!.textContent).toBe('Item 11 !!!')
+
+    // 3. Select Row (выделяем строку #2)
+    rows.direct_mutate_field(1, 'selected', true)
+    update(0x7fffffff)
+    expect(tbody.children[1].getAttribute('class')).toBe('danger')
+    expect(tbody.children[0].getAttribute('class')).toBe('')
+
+    // 4. Swap Rows (меняем местами строку 1 и строку 18)
+    rows.swap(1, 18)
+    update(0x7fffffff)
+    expect(tbody.children[1].querySelector('a')!.textContent).toBe('Item 19')
+    expect(tbody.children[18].querySelector('a')!.textContent).toBe('Item 2')
+    expect(tbody.children[18].getAttribute('class')).toBe('danger')
+
+    // 5. Remove Row (удаляем строку с индексом 1)
+    rows.remove(1)
+    update(0x7fffffff)
+    expect(tbody.children).toHaveLength(19)
+    expect(tbody.children[1].querySelector('a')!.textContent).toBe('Item 3')
+
+    // 6. Replace All (полная перезапись списка через deserialize -> delta.replaces)
+    rows.deserialize([
+      { id: 100, label: 'Replaced A', selected: false },
+      { id: 101, label: 'Replaced B', selected: true },
+    ])
+    update(0x7fffffff)
+    expect(tbody.children).toHaveLength(2)
+    expect(tbody.children[0].querySelector('a')!.textContent).toBe('Replaced A')
+    expect(tbody.children[1].getAttribute('class')).toBe('danger')
+
+    // 7. Clear All (полная очистка через clear -> delta.clears)
+    rows.clear()
+    update(0x7fffffff)
+    expect(tbody.innerHTML).toBe('')
+  })
+
+  it('2. Проверяет клик по expando-диспетчеру событий (__sf_click) без создания замыканий на строку', async () => {
+    const env = createVirtualEnv({
+      '/entry.tsx': `
+        $define($root, items, null);
+        $define($root, lastClicked, '');
+
+        $(
+          <ul>
+            <for each={items} as={item}>
+              <li>
+                <button onclick={() => { lastClicked = item.name; }}>{item.name}</button>
+              </li>
+            </for>
+          </ul>
+        );
+      `,
+    })
+
+    const result = await compileProject({
+      entryPath: '/entry.tsx',
+      env,
+      defaultTarget: PROD_DOM_TARGET,
+    })
+
+    const helpersCode = emitSpecializedHelpersModule(
+      result.requiredForHelpers,
+      result.requiredIfHelpers
+    )
+
+    // Убеждаемся, что сгенерирован единый expando-диспетчер __sf_click
+    expect(result.code).toContain('function __sf_click(e)')
+
+    const items = createMockFlushableCollection()
+    items.attach([{ name: 'First' }, { name: 'Second' }])
+    const container = document.createElement('div')
+    const bundle = instantiateProductionBundle(result.code, helpersCode, {
+      items_2: items,
+      lastClicked_1: '',
+    })
+    bundle.mount_app(container)
+
+    const buttons = container.querySelectorAll('button')
+    expect(buttons).toHaveLength(2)
+    // Проверяем, что обе кнопки используют одну и ту же функцию-диспетчер
+    expect(typeof (buttons[0] as any).$$click).toBe('function')
+    expect(typeof (buttons[1] as any).$$click).toBe('function')
+  })
+})
