@@ -31,12 +31,12 @@ function emitNodeInsert(
 /** Привязывает атрибут, DOM-свойство или expando-обработчик события без создания лишних замыканий */
 function emitAttrOrEvent(
   targetExpr: string,
-  targetKind: 'attr' | 'prop' | 'event' | 'mount' | 'text',
+  targetKind: 'attr' | 'prop' | 'event' | 'sf_event' | 'mount' | 'text',
   name: string,
   exprCode: string,
   ctx: CodegenContext
 ): void {
-  if (targetKind === 'event') {
+  if (targetKind === 'event' || targetKind === 'sf_event') {
     const dispatcher = ctx.requireSfEvent(name)
     ctx.line(`${targetExpr}.$$${name} = ${exprCode};`)
     ctx.line(`${targetExpr}.addEventListener(${JSON.stringify(name)}, ${dispatcher});`)

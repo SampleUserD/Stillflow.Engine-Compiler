@@ -144,6 +144,25 @@ export const domTemplatesPlugin: MirFeaturePlugin = {
               inst: { op: 'PATCH_TEXT', target: targetReg, exprId },
             })
           }
+        } else if (slot.targetKind === 'sf_event') {
+          deferredMounts.push({
+            op: 'SET_EXPR_ATTR',
+            target: targetReg,
+            targetKind: 'sf_event',
+            name: slot.name!,
+            exprId,
+          })
+
+          if (slot.dataExprAst) {
+            const dataExprId = ctx.compileExpr(slot.dataExprAst, slotId)
+            deferredMounts.push({
+              op: 'SET_EXPR_ATTR',
+              target: targetReg,
+              targetKind: 'prop',
+              name: `$$${slot.name!}_d`,
+              exprId: dataExprId,
+            })
+          }
         } else {
           deferredMounts.push({
             op: 'SET_EXPR_ATTR',
@@ -254,6 +273,7 @@ export const domSpecificsPlugin: MirFeaturePlugin = {
 
       for (const slotId of graph.getTargetsOf(node.id, 'binds_to')) {
         const slot = graph.get(slotId)?.props as MirSlotBindingProps | undefined
+
         if (!slot) continue
 
         if (types.isBooleanLiteral(slot.exprAst) && slot.dirtyMask === 0 && slot.targetKind === 'attr') {
@@ -268,6 +288,7 @@ export const domSpecificsPlugin: MirFeaturePlugin = {
         }
 
         const exprId = ctx.compileExpr(slot.exprAst, slotId)
+
         ctx.emitMount({
           op: 'SET_EXPR_ATTR',
           target: dst,
@@ -294,6 +315,7 @@ export const domSpecificsPlugin: MirFeaturePlugin = {
 
     if (node.kind === 'mir.SlotBinding') {
       const slot = node.props as MirSlotBindingProps
+
       if (slot.targetKind !== 'text') return false
 
       const dst = ctx.allocReg()

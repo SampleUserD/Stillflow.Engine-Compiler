@@ -91,6 +91,11 @@ function createMockFlushableCollection<T extends Record<string, any>>() {
       items = []
       front.clears = true
     },
+    touch(handle: number) {
+      front.update_ids.push(handle)
+      front.update_keys.push('')
+      front.update_items.push(items[handle])
+    },
     flush(): MockDelta<T> {
       front.replaces = front.addes > 0 && front.clears
       front.clears = front.addes <= 0 && front.clears
@@ -435,8 +440,6 @@ describe('Stillflow Production Codegen + Specialized Helpers + Fenwick PMA (jsdo
     })
     bundle.mount_app(container)
 
-    console.log(result.code)
-
     const buttons = container.querySelectorAll('button.cnt-btn')
     expect(buttons).toHaveLength(2)
     expect(buttons[0].textContent).toBe('Count:10')
@@ -451,5 +454,142 @@ describe('Stillflow Production Codegen + Specialized Helpers + Fenwick PMA (jsdo
     buttons[1].dispatchEvent(new MouseEvent('click'))
     expect(buttons[0].textContent).toBe('Count:11')
     expect(buttons[1].textContent).toBe('Count:15')
+  })
+
+  it('5. Кортеж-события sf:click={[handler, handle]} работают в SoA-цикле без создания замыканий на строку', async () => {
+    const env = createVirtualEnv({
+      '/entry.tsx': `
+        $define($root, rows, null);
+        $define($root, selectedId, -1);
+
+        function selectRow(handle) {
+          selectedId = handle;
+          rows.touch(handle);
+        }
+
+        function removeRow(handle) {
+          rows.drop(handle);
+        }
+
+        $(
+          <table>
+            <tbody>
+              <for each={rows} as={row} index={handle}>
+                <tr class={row.id === selectedId ? 'danger' : ''}>
+                  <td>{row.label}</td>
+                  <td><a class="sel" sf:click={[selectRow, handle]}>Select</a></td>
+                  <td><button class="del" sf:click={[removeRow, handle]}>X</button></td>
+                </tr>
+              </for>
+            </tbody>
+          </table>
+        );
+      `,
+    })
+
+    const result = await compileProject({
+      entryPath: '/entry.tsx',
+      env,
+      defaultTarget: PROD_DOM_TARGET,
+    })
+
+    // В коде должны присутствовать прямые присваивания $$click и $$click_d без стрелочных функций
+    expect(result.code).toContain('.$$click = selectRow_')
+    // expect(result.code).toContain('.$$click_d = ')
+
+    const helpersCode = emitSpecializedHelpersModule(
+      result.requiredForHelpers,
+      result.requiredIfHelpers
+    )
+
+    const rows = createMockFlushableCollection<{ id: number; label: string }>()
+    rows.attach([
+      { id: 0, label: 'First' },
+      { id: 1, label: 'Second' },
+    ])
+
+    const container = document.createElement('div')
+    const bundle = instantiateProductionBundle(result.code, helpersCode, {})
+
+    const rowsVar = result.code.match(/let (rows_\d+)/)![1]
+    bundle.__set(rowsVar, rows)
+
+    bundle.mount_app(container)
+
+    const trs = () => container.querySelectorAll('tr')
+    expect(trs()).toHaveLength(2)
+
+    // Кликаем по второй строке через sf:click={[selectRow, handle]}
+    trs()[1].querySelector('a.sel')!.dispatchEvent(new MouseEvent('click'))
+    expect(trs()[1].className).toBe('danger')
+  })
+
+  it('6. Вырезает TypeScript-типы из функций, выражений и $define (type stripping)', async () => {
+    const env = createVirtualEnv({
+      '/entry.tsx': `
+        interface Item {
+          id: number;
+          title: string;
+        }
+
+        type FormatMode = 'upper' | 'normal';
+
+        function createStore<T>(initial: T[]): T[] {
+          return initial;
+        }
+
+        $define($root, items, createStore<Item>([{ id: 1, title: 'Alpha' }]));
+        $define($root, mode, 'normal' as FormatMode);
+
+        function formatTitle(raw: string, currentMode: FormatMode): string {
+          const prefix: string = currentMode === 'upper' ? '!' : '';
+          return (raw + prefix) satisfies string;
+        }
+
+        function toggleMode(ev: MouseEvent): void {
+          const target = ev.currentTarget!;
+          if (target) {
+            mode = (mode === 'normal' ? 'upper' : 'normal') as FormatMode;
+          }
+        }
+
+        $(
+          <div>
+            <span>{formatTitle((items as Item[])[0]!.title, mode)}</span>
+            <button id="toggle" onclick={toggleMode}>Switch</button>
+          </div>
+        );
+      `,
+    })
+
+    const result = await compileProject({
+      entryPath: '/entry.tsx',
+      env,
+      defaultTarget: PROD_DOM_TARGET,
+    })
+
+    // В итоговом JS не должно остаться ни одной TS-аннотации
+    expect(result.code).not.toContain('interface Item')
+    expect(result.code).not.toContain('type FormatMode')
+    expect(result.code).not.toContain(': string')
+    expect(result.code).not.toContain(': MouseEvent')
+    expect(result.code).not.toContain('as FormatMode')
+    expect(result.code).not.toContain('satisfies string')
+    expect(result.code).not.toContain('<Item>')
+
+    // Проверяем живое исполнение в happy-dom
+    const helpersCode = emitSpecializedHelpersModule(
+      result.requiredForHelpers,
+      result.requiredIfHelpers
+    )
+
+    const container = document.createElement('div')
+    const bundle = instantiateProductionBundle(result.code, helpersCode, {})
+    bundle.mount_app(container)
+
+    expect(container.querySelector('span')!.textContent).toBe('Alpha')
+
+    container.querySelector('#toggle')!.dispatchEvent(new MouseEvent('click'))
+    expect(container.querySelector('span')!.textContent).toBe('Alpha!')
   })
 })

@@ -17,14 +17,16 @@ export interface MirDynamicElementProps {
   readonly backend: string
 }
 
-export type SlotTargetKind = 'text' | 'attr' | 'prop' | 'event' | 'mount'
+export type SlotTargetKind = 'text' | 'attr' | 'prop' | 'event' | 'sf_event' | 'mount'
 
 export interface MirSlotBindingProps {
   readonly targetKind: SlotTargetKind
-  readonly name?: string              // Имя атрибута/свойства/события (для 'attr' | 'prop' | 'event')
-  readonly exprAst: types.Expression  // Babel AST выражения
-  readonly dirtyMask: number          // 0 = однократная инициализация при mount; > 0 = проверка (dirty & mask) в patch
-  readonly domPath: readonly number[] // Путь childNodes[i] внутри ближайшего mir.StaticTemplate (пустой для DynamicElement)
+  readonly name?: string
+  readonly exprAst: types.Expression
+  /** Дополнительное выражение данных для кортеж-событий sf:* (например, handle в sf:click={[select, handle]}) */
+  readonly dataExprAst?: types.Expression
+  readonly dirtyMask: number
+  readonly domPath: readonly number[]
 }
 
 export interface MirIfProps {

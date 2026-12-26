@@ -43,6 +43,7 @@ interface CollectedSlot {
   readonly targetKind: SlotTargetKind
   readonly name?: string
   readonly exprAst: types.Expression
+  readonly dataExprAst?: types.Expression
   readonly domPath: readonly number[]
   readonly deps: readonly GraphNodeId[]
 }
@@ -118,6 +119,10 @@ function computeExprMask(
 
 /** Классифицирует атрибут JSX (событие onclick, DOM-свойство value/checked или обычный атрибут) */
 function classifyAttribute(name: string): { targetKind: SlotTargetKind; cleanName: string } {
+  if (name.startsWith('sf:') && name.length > 3) {
+    return { targetKind: 'sf_event', cleanName: name.slice(3).toLowerCase() }
+  }
+
   if (name.startsWith('on') && name.length > 2) {
     return { targetKind: 'event', cleanName: name.slice(2).toLowerCase() }
   }
@@ -127,6 +132,40 @@ function classifyAttribute(name: string): { targetKind: SlotTargetKind; cleanNam
   }
 
   return { targetKind: 'attr', cleanName: name }
+}
+
+function unpackSfEventTuple(expr: types.Expression): {
+  fnAst: types.Expression
+  dataAst?: types.Expression
+} {
+  if (types.isArrayExpression(expr) && expr.elements.length > 0) {
+    const first = expr.elements[0]
+
+    if (!first || !types.isExpression(first)) {
+      throw new Error('[LowerHirToMir] First element of sf:* tuple must be a handler expression')
+    }
+
+    if (expr.elements.length === 1) {
+      return { fnAst: first }
+    }
+
+    if (expr.elements.length === 2) {
+      const second = expr.elements[1]
+
+      if (!second || !types.isExpression(second)) {
+        throw new Error('[LowerHirToMir] Second element of sf:* tuple must be an expression')
+      }
+
+      return { fnAst: first, dataAst: second }
+    }
+
+    // Если передано 3+ элементов [fn, a, b] — оборачиваем хвост в массив [a, b]
+    const tail = expr.elements.slice(1).filter((el): el is types.Expression => Boolean(el && types.isExpression(el)))
+
+    return { fnAst: first, dataAst: types.arrayExpression(tail) }
+  }
+
+  return { fnAst: expr }
 }
 
 function escapeHtmlAttr(value: string): string {
@@ -181,14 +220,25 @@ function foldStaticElement(
         attrString += ` ${cleanName}="${escapeHtmlAttr(String(staticVal))}"`
       }
     } else if (attr.valueAst !== null) {
-      // Динамический атрибут, свойство или обработчик события — привязываем к текущему DOM-узлу
-      outSlots.push({
-        targetKind,
-        name: cleanName,
-        exprAst: attr.valueAst,
-        domPath: currentPath,
-        deps: attr.deps,
-      })
+      if (targetKind === 'sf_event') {
+        const { fnAst, dataAst } = unpackSfEventTuple(attr.valueAst)
+        outSlots.push({
+          targetKind,
+          name: cleanName,
+          exprAst: fnAst,
+          dataExprAst: dataAst,
+          domPath: currentPath,
+          deps: attr.deps,
+        })
+      } else {
+        outSlots.push({
+          targetKind,
+          name: cleanName,
+          exprAst: attr.valueAst,
+          domPath: currentPath,
+          deps: attr.deps,
+        })
+      }
     }
   }
 
@@ -202,6 +252,7 @@ function foldStaticElement(
 
   for (const childId of graph.getChildrenOf(elId)) {
     const child = graph.get(childId)
+
     if (!child) continue
 
     outAbsorbedIds.push(childId)
@@ -310,7 +361,11 @@ export function createHirToMirStage(loweringCtx: LoweringContext): { pass: RuleS
 
       // Если в hir.RawJs лежит только строка props.code — парсим её через @babel/core для реврайта идентификаторов
       if (!rawAst && props.code) {
-        const fileAst = parseSync(props.code, { sourceType: 'module' })
+        const fileAst = parseSync(props.code, {
+          sourceType: 'module',
+          parserOpts: { plugins: ['typescript', 'jsx'] },
+        })
+
         if (fileAst && fileAst.program.body.length > 0) {
           rawAst = fileAst.program.body[0]
         }
@@ -376,7 +431,7 @@ export function createHirToMirStage(loweringCtx: LoweringContext): { pass: RuleS
       // Создаём mir.SlotBinding для каждого динамического атрибута, события и текстового слота
       for (const slot of slots) {
         const dirtyMask =
-          slot.targetKind === 'event'
+          slot.targetKind === 'event' || slot.targetKind === 'sf_event'
             ? 0 // Обработчики событий вешаются один раз при mount
             : computeExprMask(slot.exprAst, contextSymbolId, node.id, loweringCtx, ctx)
 
@@ -384,6 +439,7 @@ export function createHirToMirStage(loweringCtx: LoweringContext): { pass: RuleS
           targetKind: slot.targetKind,
           name: slot.name,
           exprAst: slot.exprAst,
+          dataExprAst: slot.dataExprAst,
           dirtyMask,
           domPath: slot.domPath,
         })

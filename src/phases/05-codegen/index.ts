@@ -363,7 +363,7 @@ export function generateModuleCodeFromGraph(
 
     for (const ev of requiredSfEvents) {
       sfDispatchers.push(
-        `function __sf_${ev}(e) { const _res = this.$$${ev}(e, this.$$${ev}_d); if (__sf_root_update) __sf_root_update(0x7fffffff); return _res; }`
+        `function __sf_${ev}(e) { const _res = this.$$${ev}_d !== undefined ? this.$$${ev}(this.$$${ev}_d, e) : this.$$${ev}(e); if (__sf_root_update) __sf_root_update(0x7fffffff); return _res; }`
       )
     }
   }

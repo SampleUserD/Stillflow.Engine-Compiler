@@ -30,6 +30,7 @@ import {
   GeneratedModuleOutput,
   TargetCodegenDefinition,
 } from '@/phases/05-codegen/emit-soa'
+import { stripTypeScriptFromAst } from '@/phases/strip-ts'
 
 export interface TargetDefinition {
   readonly targetId: string
@@ -440,7 +441,9 @@ export async function compileProject(options: CompileOptions): Promise<CompileRe
 
       visit(cloned)
 
-      return generate(cloned, { compact: false }).code
+      const cleanAst = stripTypeScriptFromAst(cloned)
+
+      return generate(cleanAst, { compact: false }).code
     }
   }
   const hirToMirStage = createHirToMirStage(loweringCtx)
@@ -512,9 +515,10 @@ export async function compileProject(options: CompileOptions): Promise<CompileRe
 
       const replacedRoot = rewriteIdentifiers(clonedAst)
       const finalAst = replacedRoot && types.isExpression(replacedRoot) ? replacedRoot : clonedAst
+      const cleanAst = stripTypeScriptFromAst(finalAst)
 
       return {
-        code: generate(finalAst, { compact: true }).code,
+        code: generate(cleanAst, { compact: true }).code,
         deps: Array.from(usedDeps),
       }
     },
