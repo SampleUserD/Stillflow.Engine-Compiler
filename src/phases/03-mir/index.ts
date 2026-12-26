@@ -1,4 +1,4 @@
-import { types } from '@babel/core'
+import { generate, parseSync, types } from '@babel/core'
 import { GraphNodeId, GraphView } from '@/core/graph'
 import { Invariant } from '@/core/invariant'
 import { Rule } from '@/core/rule'
@@ -17,6 +17,7 @@ import {
   MirDynamicElementProps,
   MirForProps,
   MirIfProps,
+  MirRawJsProps,
   MirScopeProps,
   MirSlotBindingProps,
   MirStaticTemplateProps,
@@ -34,6 +35,8 @@ export interface LoweringContext {
   readonly pathTries: ReadonlyMap<GraphNodeId, ReactivePathTrie>
   /** Резолвер имени переменной в GraphNodeId узла hir.Symbol в контексте конкретного узла */
   readonly resolveSymbolInNode: (nodeId: GraphNodeId, name: string) => GraphNodeId | undefined
+
+  readonly compileStatement?: (ast: types.Statement, nodeId: GraphNodeId) => string
 }
 
 interface CollectedSlot {
@@ -291,6 +294,35 @@ export function createHirToMirStage(loweringCtx: LoweringContext): { pass: RuleS
       for (const childId of children) {
         ctx.appendNode(mirScope.id, childId)
       }
+    },
+  })
+
+  const LowerRawJsRule = new Rule<'hir.RawJs'>({
+    name: 'LowerHirRawJs',
+    description: 'Переносит произвольный JS-код уровня модуля (hir.RawJs) в MIR с переименованием символов',
+    targetKind: 'hir.RawJs',
+    inputInvariants: [],
+    outputInvariants: [],
+    when: () => true,
+    apply: (node, ctx) => {
+      const props = node.props as { stmtAst?: types.Statement; ast?: types.Statement; code?: string }
+      let rawAst = props.stmtAst ?? props.ast
+
+      // Если в hir.RawJs лежит только строка props.code — парсим её через @babel/core для реврайта идентификаторов
+      if (!rawAst && props.code) {
+        const fileAst = parseSync(props.code, { sourceType: 'module' })
+        if (fileAst && fileAst.program.body.length > 0) {
+          rawAst = fileAst.program.body[0]
+        }
+      }
+
+      const code =
+        rawAst && loweringCtx.compileStatement
+          ? loweringCtx.compileStatement(rawAst, node.id)
+          : (props.code ?? '')
+
+      const mirRaw = ctx.add<string, MirRawJsProps>('MIR', 'mir.RawJs', { code })
+      ctx.replace(node.id, mirRaw.id)
     },
   })
 
@@ -565,6 +597,7 @@ export function createHirToMirStage(loweringCtx: LoweringContext): { pass: RuleS
     maximumIterations: 1,
     rules: [
       LowerScopeRule,
+      LowerRawJsRule,
       FoldStaticSubtreeRule,
       LowerDynamicElementRule,
       LowerStandaloneTextRule,

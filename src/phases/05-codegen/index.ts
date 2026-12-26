@@ -71,6 +71,15 @@ export function generateModuleCodeFromGraph(
 
   if (templates.length > 0) line(String())
 
+  for (const rawNode of graph.getNodesByKind('lir.RawJs')) {
+    const code = (rawNode.props as { code?: string }).code
+
+    if (code) {
+      line(code)
+      line(String())
+    }
+  }
+
   // 2. Плоский вывод всех LIR-подпрограмм (Lambda Lifting)
   const subprograms = Array.from(graph.getNodesByKind('lir.SubProgram')) as GraphNode<
     'lir.SubProgram',

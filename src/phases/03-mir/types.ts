@@ -33,6 +33,10 @@ export interface MirIfProps {
   readonly hasElse: boolean
 }
 
+export interface MirRawJsProps {
+  readonly code: string
+}
+
 export interface MirForProps {
   readonly iterableAst: types.Expression
   readonly dirtyMask: number

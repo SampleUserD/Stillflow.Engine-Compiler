@@ -22,6 +22,7 @@ import {
   MirDynamicElementProps,
   MirForProps,
   MirIfProps,
+  MirRawJsProps,
   MirScopeProps,
   MirSlotBindingProps,
   MirStaticTemplateProps,
@@ -613,6 +614,20 @@ export function createMirToLirPass(
     return spNode.id
   }
 
+  const LowerRawJsToLirRule = new Rule<'mir.RawJs'>({
+    name: 'LowerMirRawJs',
+    description: 'Переносит mir.RawJs в lir.RawJs для эмита на верхний уровень модуля',
+    targetKind: 'mir.RawJs',
+    inputInvariants: [],
+    outputInvariants: [],
+    when: () => true,
+    apply: (node, ctx) => {
+      const { code } = node.props as MirRawJsProps
+      const lirRaw = ctx.add('LIR', 'lir.RawJs', { code })
+      ctx.replace(node.id, lirRaw.id)
+    },
+  })
+
   const LowerRecursiveComponentScopeRule = new Rule<'mir.Scope'>({
     name: 'LowerRecursiveComponentScope',
     description: 'Понижает скоупы рекурсивных компонентов в отдельные LIR-подпрограммы',
@@ -686,6 +701,6 @@ export function createMirToLirPass(
     name: 'LowerMirToLirPass',
     strategy: 'once',
     maximumIterations: 1,
-    rules: [LowerRecursiveComponentScopeRule, LowerRootMirScopeRule, CleanupRemainingMirRule],
+    rules: [LowerRawJsToLirRule, LowerRecursiveComponentScopeRule, LowerRootMirScopeRule, CleanupRemainingMirRule],
   })
 }

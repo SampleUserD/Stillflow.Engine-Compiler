@@ -348,8 +348,6 @@ describe('Stillflow Edge Cases & Core Graph Invariants', () => {
       defaultTarget: DEFAULT_TEST_TARGET,
     })
 
-    console.log(result.code)
-
     // Если рекурсивный компонент ещё не имеет отдельного lowering-плагина, ожидаем осмысленную ошибку от плагина LIR,
     // а не зависание HirInlinePass на 200 итерациях!
     expect(result.code).toContain('function __sp_0_')

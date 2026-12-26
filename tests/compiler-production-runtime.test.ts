@@ -314,4 +314,65 @@ describe('Stillflow Production Codegen + Specialized Helpers + Fenwick PMA (jsdo
     expect(typeof (buttons[0] as any).$$click).toBe('function')
     expect(typeof (buttons[1] as any).$$click).toBe('function')
   })
+
+  it('3. Проносит верхнеуровневый JS-код (hir.RawJs -> mir.RawJs -> lir.RawJs) и исполняет хелперы модуля', async () => {
+    const env = createVirtualEnv({
+      '/entry.tsx': `
+        $define($root, counter, 0);
+
+        let step = 5;
+
+        function computeNext(base) {
+          return base + step;
+        }
+
+        function handleIncrement() {
+          counter = computeNext(counter);
+        }
+
+        $(
+          <div>
+            <span>Value: {counter}</span>
+            <button id="inc" onclick={handleIncrement}>Add</button>
+          </div>
+        );
+      `,
+    })
+
+    const result = await compileProject({
+      entryPath: '/entry.tsx',
+      env,
+      defaultTarget: PROD_DOM_TARGET,
+    })
+
+    // 1. В графе не осталось непониженных hir.RawJs или mir.RawJs
+    expect(Array.from(result.graph.getNodesByKind('hir.RawJs'))).toHaveLength(0)
+    expect(Array.from(result.graph.getNodesByKind('mir.RawJs'))).toHaveLength(0)
+
+    // 2. В сгенерированном коде присутствуют переменные и функции уровня модуля
+    expect(result.code).toContain('let step_0 = 5;')
+    expect(result.code).toContain('function computeNext_1(base)')
+    expect(result.code).toContain('function handleIncrement_2()')
+
+    // 3. Проверяем живое исполнение в jsdom
+    const helpersCode = emitSpecializedHelpersModule(
+      result.requiredForHelpers,
+      result.requiredIfHelpers
+    )
+
+    const container = document.createElement('div')
+    const bundle = instantiateProductionBundle(result.code, helpersCode, {
+      counter_3: 0,
+    })
+    const update = bundle.mount_app(container)
+
+    expect(container.querySelector('span')!.textContent).toBe('Value: 0')
+
+    // Вызываем onclick-диспетчер на кнопке и обновляем DOM
+    const btn = container.querySelector('#inc') as HTMLButtonElement & { $$click?: (e: Event) => void }
+    btn.$$click?.(new MouseEvent('click'))
+    update(0x7fffffff)
+
+    expect(container.querySelector('span')!.textContent).toBe('Value: 5')
+  })
 })

@@ -388,6 +388,58 @@ export async function compileProject(options: CompileOptions): Promise<CompileRe
   const loweringCtx: LoweringContext = {
     pathTries,
     resolveSymbolInNode: (nodeId, name) => resolveSymbolInNodeContext(graph, nodeId, name),
+    compileStatement(ast, nodeId) {
+      const cloned = types.cloneNode(ast, true)
+      const localParams = new Set<string>()
+
+      if (types.isFunctionDeclaration(cloned)) {
+        for (const p of cloned.params) {
+          if (types.isIdentifier(p)) localParams.add(p.name)
+        }
+      }
+
+      const visit = (cur: types.Node): void => {
+        if (types.isIdentifier(cur)) {
+          if (localParams.has(cur.name) || cur.name === 'undefined' || cur.name === '$root' || cur.name === '$self') {
+            return
+          }
+
+          const symId = resolveSymbolInNodeContext(graph, nodeId, cur.name)
+
+          if (symId !== undefined) {
+            cur.name = mangleSymbol(symId)
+          }
+
+          return
+        }
+
+        if ((types.isMemberExpression(cur) || types.isOptionalMemberExpression(cur)) && !cur.computed) {
+          visit(cur.object)
+          return
+        }
+
+        if (types.isObjectProperty(cur) && !cur.computed) {
+          visit(cur.value)
+          return
+        }
+
+        for (const key of types.VISITOR_KEYS[cur.type] ?? []) {
+          const val = (cur as unknown as Record<string, unknown>)[key]
+
+          if (Array.isArray(val)) {
+            for (const item of val) {
+              if (types.isNode(item)) visit(item)
+            }
+          } else if (types.isNode(val)) {
+            visit(val)
+          }
+        }
+      }
+
+      visit(cloned)
+
+      return generate(cloned, { compact: false }).code
+    }
   }
   const hirToMirStage = createHirToMirStage(loweringCtx)
 
