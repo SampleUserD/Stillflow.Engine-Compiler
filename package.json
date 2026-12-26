@@ -18,6 +18,10 @@
       "import": "./dist/vite-plugin.js"
     }
   },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/SampleUserD/Stillflow.Engine-Compiler"
+  },
   "keywords": [
     "compiler",
     "graph-rewriting",
