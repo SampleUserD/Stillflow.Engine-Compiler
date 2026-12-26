@@ -1,6 +1,6 @@
 {
   "name": "@stillflow/compiler",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Deterministic IDEF0 / Design-by-Contract graph compiler for Virtual DOM-free UI engines",
   "type": "module",
   "sideEffects": false,
