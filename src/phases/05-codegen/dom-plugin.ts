@@ -7,6 +7,23 @@ import {
 } from '../04-lir/types'
 import { CodegenContext, CodegenPlugin, emitNavTrie, spFn, tplVar } from './emit-soa'
 
+export const DELEGATED_EVENTS = new Set([
+  'click',
+  'dblclick',
+  'mousedown',
+  'mouseup',
+  'mousemove',
+  'keydown',
+  'keyup',
+  'keypress',
+  'input',
+  'change',
+  'submit',
+  'contextmenu',
+  'touchstart',
+  'touchend',
+])
+
 const fmtParent = (parent: RegId | '$parent', reg: (r: RegId) => string): string =>
   parent === '$parent' ? '$parent' : reg(parent)
 
@@ -38,8 +55,13 @@ function emitAttrOrEvent(
 ): void {
   if (targetKind === 'event' || targetKind === 'sf_event') {
     const dispatcher = ctx.requireSfEvent(name)
+
     ctx.line(`${targetExpr}.$$${name} = ${exprCode};`)
-    ctx.line(`${targetExpr}.addEventListener(${JSON.stringify(name)}, ${dispatcher});`)
+
+    if (!DELEGATED_EVENTS.has(name)) {
+      ctx.line(`${targetExpr}.addEventListener(${JSON.stringify(name)}, ${dispatcher});`)
+    }
+
     return
   }
 

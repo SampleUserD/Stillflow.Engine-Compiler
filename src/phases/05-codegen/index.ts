@@ -22,6 +22,7 @@ import {
   TargetCodegenDefinition,
   tplVar,
 } from './emit-soa'
+import { DELEGATED_EVENTS } from '@/phases/05-codegen/dom-plugin'
 
 export function generateModuleCodeFromGraph(
   graph: GraphView,
@@ -144,6 +145,15 @@ export function generateModuleCodeFromGraph(
     LirSubProgramProps
   >[]
 
+  // Предварительно собираем все события модуля из lir.MountOp, чтобы mount_app знал о них даже до генерации дочерних SubProgram
+  for (const opNode of graph.getNodesByKind('lir.MountOp')) {
+    const inst = (opNode.props as LirMountOpProps).instruction
+
+    if (inst.op === 'SET_EXPR_ATTR' && (inst.targetKind === 'event' || inst.targetKind === 'sf_event')) {
+      requiredSfEvents.add(inst.name)
+    }
+  }
+
   for (const spNode of subprograms) {
     const sp = spNode.props
     const plugins = getSortedPlugins(sp.backend)
@@ -245,6 +255,7 @@ export function generateModuleCodeFromGraph(
 
       for (const opId of graph.getTargetsOf(spNode.id, 'mount_op')) {
         const opNode = graph.get(opId)
+
         if (opNode?.kind === 'lir.MountOp') {
           dispatchMount((opNode.props as LirMountOpProps).instruction, ctx)
         }
@@ -252,15 +263,18 @@ export function generateModuleCodeFromGraph(
 
       const emitPatchNode = (nodeId: GraphNodeId): void => {
         const node = graph.get(nodeId)
+
         if (!node) return
 
         if (node.kind === 'lir.GuardDirty') {
           const guard = node.props as LirGuardDirtyProps
+
           block(`if (_dirty & ${guard.mask})`, () => {
             for (const childId of graph.getChildrenOf(nodeId)) {
               emitPatchNode(childId)
             }
           })
+
           return
         }
 
@@ -275,16 +289,26 @@ export function generateModuleCodeFromGraph(
           ? ['_dirty = 0x7fffffff', ...paramNames.map((p) => `__next_${p} = ${p}`)]
           : ['_dirty = 0x7fffffff']
 
+      if (isEntry) {
+        for (const ev of requiredSfEvents) {
+          if (DELEGATED_EVENTS.has(ev)) {
+            line(`$parent.addEventListener(${JSON.stringify(ev)}, __sf_${ev});`)
+          }
+        }
+      }
+
       block(`const _update = (${updateParams.join(', ')}) =>`, () => {
         for (const p of paramNames) {
           line(`${p} = __next_${p};`)
         }
+
         for (const pid of graph.getTargetsOf(spNode.id, 'patch_op')) {
           emitPatchNode(pid)
         }
       }, ';')
 
       const unmountOpIds = graph.getTargetsOf(spNode.id, 'unmount_op')
+
       if (unmountOpIds.length > 0) {
         block(`_update.unmount = () =>`, () => {
           for (let i = unmountOpIds.length - 1; i >= 0; i--) {
@@ -365,9 +389,15 @@ export function generateModuleCodeFromGraph(
     sfDispatchers.push('let __sf_root_update = null;')
 
     for (const ev of requiredSfEvents) {
-      sfDispatchers.push(
-        `function __sf_${ev}(e) { const _res = this.$$${ev}_d !== undefined ? this.$$${ev}(this.$$${ev}_d, e) : this.$$${ev}(e); if (__sf_root_update) __sf_root_update(0x7fffffff); return _res; }`
-      )
+      if (DELEGATED_EVENTS.has(ev)) {
+        sfDispatchers.push(
+          `function __sf_${ev}(e) { let _cur = e.target; const _bound = e.currentTarget; while (_cur && _cur !== _bound) { if (_cur.$$${ev}) { const _res = _cur.$$${ev}_d !== undefined ? _cur.$$${ev}(_cur.$$${ev}_d, e) : _cur.$$${ev}(e); if (__sf_root_update) __sf_root_update(0x7fffffff); return _res; } _cur = _cur.parentNode; } }`
+        )
+      } else {
+        sfDispatchers.push(
+          `function __sf_${ev}(e) { const _res = this.$$${ev}_d !== undefined ? this.$$${ev}(this.$$${ev}_d, e) : this.$$${ev}(e); if (__sf_root_update) __sf_root_update(0x7fffffff); return _res; }`
+        )
+      }
     }
   }
 

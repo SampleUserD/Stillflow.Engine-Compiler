@@ -380,7 +380,7 @@ describe('Stillflow Production Codegen + Specialized Helpers + Fenwick PMA (jsdo
 
     // Вызываем onclick-диспетчер на кнопке и обновляем DOM
     const btn = container.querySelector('#inc') as HTMLButtonElement & { $$click?: (e: Event) => void }
-    btn.$$click?.(new MouseEvent('click'))
+    btn.$$click?.(new MouseEvent('click', { bubbles: true }))
     update(0x7fffffff)
 
     expect(container.querySelector('span')!.textContent).toBe('Value: 5')
@@ -446,12 +446,12 @@ describe('Stillflow Production Codegen + Specialized Helpers + Fenwick PMA (jsdo
     expect(buttons[1].textContent).toBe('Count:10')
 
     // Кликаем по первой кнопке (+1) — DOM должен обновиться сам!
-    buttons[0].dispatchEvent(new MouseEvent('click'))
+    buttons[0].dispatchEvent(new MouseEvent('click', { bubbles: true }))
     expect(buttons[0].textContent).toBe('Count:11')
     expect(buttons[1].textContent).toBe('Count:10')
 
     // Кликаем по второй кнопке (+5) — обновляется только второй инстанс!
-    buttons[1].dispatchEvent(new MouseEvent('click'))
+    buttons[1].dispatchEvent(new MouseEvent('click', { bubbles: true }))
     expect(buttons[0].textContent).toBe('Count:11')
     expect(buttons[1].textContent).toBe('Count:15')
   })
@@ -462,7 +462,7 @@ describe('Stillflow Production Codegen + Specialized Helpers + Fenwick PMA (jsdo
         $define($root, rows, null);
         $define($root, selectedId, -1);
 
-        function selectRow(handle) {
+        function selectRow(handle, event) {
           selectedId = handle;
           rows.touch(handle);
         }
@@ -520,7 +520,7 @@ describe('Stillflow Production Codegen + Specialized Helpers + Fenwick PMA (jsdo
     expect(trs()).toHaveLength(2)
 
     // Кликаем по второй строке через sf:click={[selectRow, handle]}
-    trs()[1].querySelector('a.sel')!.dispatchEvent(new MouseEvent('click'))
+    trs()[1].querySelector('a.sel')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     expect(trs()[1].className).toBe('danger')
   })
 
@@ -589,7 +589,7 @@ describe('Stillflow Production Codegen + Specialized Helpers + Fenwick PMA (jsdo
 
     expect(container.querySelector('span')!.textContent).toBe('Alpha')
 
-    container.querySelector('#toggle')!.dispatchEvent(new MouseEvent('click'))
+    container.querySelector('#toggle')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     expect(container.querySelector('span')!.textContent).toBe('Alpha!')
   })
 })
