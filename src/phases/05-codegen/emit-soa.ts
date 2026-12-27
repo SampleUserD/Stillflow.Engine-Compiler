@@ -248,40 +248,24 @@ export function emitSoaDriverSubprogram(
       emitRowMountBody(idxParam, false)
     })
 
-    // 2. Батч-создание (горячий цикл для create 1000 / 10000 / append / replace)
-    block(`function mountBatch($parent, __src, __start, __end)`, () => {
-      line(`if (__end <= __start) return;`)
-      line(`__roots.length = __end;`)
-
-      for (const r of activeColRegs) {
-        line(`_c${r}.length = __end;`)
-      }
-
-      line(`const __isArr = Array.isArray(__src);`)
-
-      block(`for (let ${idxParam} = __start; ${idxParam} < __end; ${idxParam}++)`, () => {
-        line(`const ${itParam} = __isArr ? __src[${idxParam}] : __src.at(${idxParam});`)
-        declareLocalTempRegs()
-        emitRowMountBody(idxParam, true)
-      })
-    })
-
-    // 3. Точечный патч одной строки по индексу и маске
-    block(`function patch(${idxParam}, _dirty, ${itParam})`, () => {
-      const rowCtx = makeRowCtx(idxParam)
-      line(`const _r0 = __roots[${idxParam}];`)
+    const emitPatchOps = (idxExpr: string, maskVar: string): void => {
+      const rowCtx = makeRowCtx(idxExpr)
+      line(`const _r0 = __roots[${idxExpr}];`)
 
       const emitNode = (nodeId: GraphNodeId): void => {
         const node = graph.get(nodeId)
+
         if (!node) return
 
         if (node.kind === 'lir.GuardDirty') {
           const guard = node.props as LirGuardDirtyProps
-          block(`if (_dirty & ${guard.mask})`, () => {
+
+          block(`if (${maskVar} & ${guard.mask})`, () => {
             for (const childId of graph.getChildrenOf(nodeId)) {
               emitNode(childId)
             }
           })
+
           return
         }
 
@@ -293,6 +277,50 @@ export function emitSoaDriverSubprogram(
       for (const pid of patchRootIds) {
         emitNode(pid)
       }
+    }
+
+    // 2. Батч-создание (горячий цикл для create 1000 / 10000 / append / replace)
+    block(`function mountBatch($parent, __src, __start, __end)`, () => {
+      line(`if (__end <= __start) return;`)
+      line(`__roots.length = __end;`)
+
+      for (const r of activeColRegs) {
+        line(`_c${r}.length = __end;`)
+      }
+
+      line(`const __isArr = Array.isArray(__src);`)
+
+      block('if (__isArr)', () => {
+        block(`for (let ${idxParam} = __start; ${idxParam} < __end; ${idxParam}++)`, () => {
+          line(`const ${itParam} = __src[${idxParam}];`)
+          declareLocalTempRegs()
+          emitRowMountBody(idxParam, true)
+        })
+      })
+
+      block('else', () => {
+        block(`for (let ${idxParam} = __start; ${idxParam} < __end; ${idxParam}++)`, () => {
+          line(`const ${itParam} = __src.at(${idxParam});`)
+          declareLocalTempRegs()
+          emitRowMountBody(idxParam, true)
+        })
+      })
+    })
+
+    // 3. Точечный патч одной строки по индексу и маске
+    block(`function patch(${idxParam}, _dirty, ${itParam})`, () => {
+      emitPatchOps(idxParam, '_dirty')
+    })
+
+    // 3.1. Батч-патч обновлённых строк без повторного lookup маски по ключу поля
+    block(`function patchBatch(__uIds, __uKeys, __uItems, __uLen)`, () => {
+      line(`let __prevKey = '', __prevMask = 0x7fffffff;`)
+      block(`for (let __k = 0; __k < __uLen; __k++)`, () => {
+        line(`const __key = __uKeys[__k];`)
+        line(`if (__key !== __prevKey) { __prevKey = __key; __prevMask = __key ? (__masks[__key] ?? 0x7fffffff) : 0x7fffffff; }`)
+        line(`const ${idxParam} = __uIds[__k], ${itParam} = __uItems[__k];`)
+        emitPatchOps(idxParam, '__prevMask')
+      })
     })
 
     // 4. Удаление без аллокации от Array.prototype.splice
@@ -347,7 +375,7 @@ export function emitSoaDriverSubprogram(
       }
     })
 
-    line(`return { __roots, __masks, create, mountBatch, patch, remove, swap, insert, clear, unmount: clear };`)
+    line(`return { __roots, __masks, create, mountBatch, patch, patchBatch, remove, swap, insert, clear, unmount: clear };`)
   })
 }
 

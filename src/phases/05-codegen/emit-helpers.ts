@@ -87,31 +87,26 @@ export function __for_${flags}(${isExclusive ? '$target' : '$anchor'}, source, d
       }
     }
 
-    const uLen = delta.update_ids.length;
-    if (uLen > 0) {
-      const masks = driver.__masks;
-      const uIds = delta.update_ids;
-      const uKeys = delta.update_keys;
-      const uItems = delta.update_items;
+    const count = delta.update_ids.length;
 
-      const firstKey = uKeys[0];
-      let sameKey = true;
-      for (let k = 1; k < uLen; k++) {
-        if (uKeys[k] !== firstKey) { sameKey = false; break; }
-      }
-
-      if (sameKey) {
-        const mask = firstKey ? (masks[firstKey] ?? 0x7fffffff) : 0x7fffffff;
-        for (let k = 0; k < uLen; k++) {
-          driver.patch(uIds[k], mask, uItems[k]);
-        }
+    if (count > 0) {
+      if (driver.patchBatch) {
+        driver.patchBatch(delta.update_ids, delta.update_keys, delta.update_items, count);
       } else {
-        for (let k = 0; k < uLen; k++) {
-          const key = uKeys[k];
-          driver.patch(uIds[k], key ? (masks[key] ?? 0x7fffffff) : 0x7fffffff, uItems[k]);
+        let prevKey = '';
+        let prevMask = 0x7fffffff;
+        for (let i = 0; i < count; i++) {
+          const k = delta.update_keys[i];
+          if (k !== prevKey) {
+            prevKey = k;
+            prevMask = k ? (driver.__masks[k] ?? 0x7fffffff) : 0x7fffffff;
+          }
+          
+          driver.patch(delta.update_ids[i], prevMask, delta.update_items[i]);
         }
       }
     }
+
 
     if (delta.addes > 0) {
       const len = source.size;
