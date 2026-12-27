@@ -29,6 +29,7 @@ export default defineConfig({
       entry: {
         index: path.resolve(__dirname, 'src/phases/index.ts'),
         'vite-plugin': path.resolve(__dirname, 'src/vite-plugin.ts'),
+        'jsx-runtime': path.resolve(__dirname, 'src/jsx-runtime.ts')
       },
       formats: ['es'],
       fileName: (_, entryName) => `${entryName}.js`,

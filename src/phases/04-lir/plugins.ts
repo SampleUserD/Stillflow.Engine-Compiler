@@ -138,6 +138,7 @@ export const domTemplatesPlugin: MirFeaturePlugin = {
 
         if (slot.targetKind === 'text') {
           deferredMounts.push({ op: 'SET_TEXT', dst: targetReg, exprId })
+
           if (slot.dirtyMask !== 0) {
             deferredPatches.push({
               mask: slot.dirtyMask,
@@ -155,6 +156,7 @@ export const domTemplatesPlugin: MirFeaturePlugin = {
 
           if (slot.dataExprAst) {
             const dataExprId = ctx.compileExpr(slot.dataExprAst, slotId)
+
             deferredMounts.push({
               op: 'SET_EXPR_ATTR',
               target: targetReg,

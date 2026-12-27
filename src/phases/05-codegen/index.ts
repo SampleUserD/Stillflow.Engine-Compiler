@@ -180,6 +180,7 @@ export function generateModuleCodeFromGraph(
       for (const p of plugins) {
         if (p.mount?.(inst, activeCtx)) return
       }
+
       throw new Error(`[Codegen] No plugin handled mount op "${inst.op}" in backend "${sp.backend}"`)
     }
 
@@ -187,6 +188,7 @@ export function generateModuleCodeFromGraph(
       for (const p of plugins) {
         if (p.patch?.(inst, activeCtx)) return
       }
+
       throw new Error(`[Codegen] No plugin handled patch op "${inst.op}" in backend "${sp.backend}"`)
     }
 
@@ -194,6 +196,7 @@ export function generateModuleCodeFromGraph(
       for (const p of plugins) {
         if (p.unmount?.(inst, activeCtx)) return
       }
+
       throw new Error(`[Codegen] No plugin handled unmount op "${inst.op}" in backend "${sp.backend}"`)
     }
 
