@@ -123,6 +123,10 @@ function classifyAttribute(name: string): { targetKind: SlotTargetKind; cleanNam
     return { targetKind: 'sf_event', cleanName: name.slice(3).toLowerCase() }
   }
 
+  if (name === 'class') {
+    return { targetKind: 'prop', cleanName: 'className' }
+  }
+
   if (name.startsWith('on') && name.length > 2) {
     return { targetKind: 'event', cleanName: name.slice(2).toLowerCase() }
   }
