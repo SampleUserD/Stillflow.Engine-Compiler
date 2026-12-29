@@ -176,12 +176,12 @@ function lowerJsxChildren(
         }
 
         const loopScope = scope.child()
-        const itemSymbolId = loopScope.declare(asExpr.name, { kind: 'param', isTainted: true })
+        const itemSymbolId = loopScope.declare(asExpr.name, { kind: 'loop_var', isTainted: true })
 
         const idxExpr = findAttr('index')
         const indexSymbolId =
           idxExpr && types.isIdentifier(idxExpr)
-            ? loopScope.declare(idxExpr.name, { kind: 'param', isTainted: true })
+            ? loopScope.declare(idxExpr.name, { kind: 'loop_var', isTainted: true })
             : undefined
 
         const keyAst = findAttr('key') ?? undefined

@@ -102,9 +102,15 @@ function computeExprMask(
   for (const path of paths) {
     if (graph) {
       const sym = graph.get(path[0])
+      const symKind = (sym?.props as { kind?: string } | undefined)?.kind
 
-      if (sym?.kind === 'hir.Symbol' && (sym.props as { kind?: string }).kind === 'param') {
+      if (symKind === 'param') {
         mask |= 0x7fffffff
+        continue
+      }
+
+      if (symKind === 'loop_var' && trie) {
+        mask |= path.length > 1 ? trie.allocateMutationBit(path) : trie.allocateMutationBit([path[0]])
         continue
       }
     }

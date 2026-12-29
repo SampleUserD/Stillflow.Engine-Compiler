@@ -345,8 +345,11 @@ export async function compileProject(options: CompileOptions): Promise<CompileRe
     outputInvariants: [],
     when: (node, view) => {
       const props = node.props as HirSymbolProps
+
       if (props.kind !== 'reactive_var' || registeredVars.has(node.id)) return false
+
       const ctxId = view.getTargetsOf(node.id, 'binds_to')[0]
+
       return ctxId !== undefined && pathTries.has(ctxId)
     },
     apply: (node, ctx) => {
@@ -523,7 +526,6 @@ export async function compileProject(options: CompileOptions): Promise<CompileRe
       }
     },
   }
-
 
   const mirToLirPass = createMirToLirPass(mirPluginsByBackend, defaultTarget.mirPlugins, mirLoweringEnv)
 

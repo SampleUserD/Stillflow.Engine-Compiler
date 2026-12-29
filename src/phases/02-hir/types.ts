@@ -4,7 +4,7 @@ import { type GraphNodeId } from '@/core/graph'
 // 1. Символ / Переменная (реактивная через $define или обычная JS-переменная/параметр)
 export interface HirSymbolProps {
   readonly name: string
-  readonly kind: 'root_ctx' | 'local_ctx' | 'reactive_var' | 'binding' | 'param' | 'function' | 'external' | 'self_ctx'
+  readonly kind: 'root_ctx' | 'local_ctx' | 'reactive_var' | 'binding' | 'param' | 'function' | 'external' | 'self_ctx' | 'loop_var'
   readonly isTainted: boolean          // true изначально для reactive_var ($define) и param
   readonly initAst?: types.Expression  // Сырой Babel AST инициализатора
   readonly isComponent?: boolean
