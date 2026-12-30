@@ -204,14 +204,14 @@ export function emitSoaDriverSubprogram(
     line(`${cols.join(', ')};`)
     line(`const __masks = { ${fieldMasks.join(', ')} };`)
 
-    const makeRowCtx = (idxExpr: string): CodegenContext => ({
+    const makeRowCtx = (idxExpr: string, usePush = false): CodegenContext => ({
       ...baseCtx,
       skipParentInsert: true,
-      reg: (r: RegId) => (patchedRegs.has(r) ? `_c${r}[${idxExpr}]` : `_r${r}`),
+      reg: (r: RegId) => (!usePush && patchedRegs.has(r) ? `_c${r}[${idxExpr}]` : `_r${r}`),
     })
 
-    const emitRowMountBody = (idxExpr: string, appendToParent: boolean): void => {
-      const rowCtx = makeRowCtx(idxExpr)
+    const emitRowMountBody = (idxExpr: string, appendToParent: boolean, usePush = false): void => {
+      const rowCtx = makeRowCtx(idxExpr, usePush)
 
       if (sp.registerCount > 0) line(`let _r0;`)
 
@@ -223,7 +223,15 @@ export function emitSoaDriverSubprogram(
         }
       }
 
-      line(`__roots[${idxExpr}] = _r0;`)
+      if (usePush) {
+        for (const r of activeColRegs) {
+          line(`_c${r}.push(_r${r});`)
+        }
+
+        line(`__roots.push(_r0);`)
+      } else {
+        line(`__roots[${idxExpr}] = _r0;`)
+      }
 
       if (appendToParent) {
         line(`$parent.appendChild(_r0);`)
@@ -232,20 +240,24 @@ export function emitSoaDriverSubprogram(
       }
     }
 
-    const declareLocalTempRegs = (): void => {
+    const declareLocalTempRegs = (includeAll = false): void => {
       const locals: string[] = []
 
       for (let r = 1; r < sp.registerCount; r++) {
-        if (!patchedRegs.has(r as RegId)) locals.push(`_r${r}`)
+        if (includeAll || !patchedRegs.has(r as RegId)) {
+          locals.push(`_r${r}`)
+        }
       }
 
-      if (locals.length > 0) line(`let ${locals.join(', ')};`)
+      if (locals.length > 0) {
+        line(`let ${locals.join(', ')};`)
+      }
     }
 
     // 1. Одиночное создание (для insert / точечного добавления)
     block(`function create(${itParam}, ${idxParam})`, () => {
-      declareLocalTempRegs()
-      emitRowMountBody(idxParam, false)
+      declareLocalTempRegs(false)
+      emitRowMountBody(idxParam, false, false)
     })
 
     const emitPatchOps = (idxExpr: string, maskVar: string): void => {
@@ -282,27 +294,21 @@ export function emitSoaDriverSubprogram(
     // 2. Батч-создание (горячий цикл для create 1000 / 10000 / append / replace)
     block(`function mountBatch($parent, __src, __start, __end)`, () => {
       line(`if (__end <= __start) return;`)
-      line(`__roots.length = __end;`)
-
-      for (const r of activeColRegs) {
-        line(`_c${r}.length = __end;`)
-      }
-
       line(`const __isArr = Array.isArray(__src);`)
 
       block('if (__isArr)', () => {
         block(`for (let ${idxParam} = __start; ${idxParam} < __end; ${idxParam}++)`, () => {
           line(`const ${itParam} = __src[${idxParam}];`)
-          declareLocalTempRegs()
-          emitRowMountBody(idxParam, true)
+          declareLocalTempRegs(true)
+          emitRowMountBody(idxParam, true, true)
         })
       })
 
       block('else', () => {
         block(`for (let ${idxParam} = __start; ${idxParam} < __end; ${idxParam}++)`, () => {
           line(`const ${itParam} = __src.at(${idxParam});`)
-          declareLocalTempRegs()
-          emitRowMountBody(idxParam, true)
+          declareLocalTempRegs(true)
+          emitRowMountBody(idxParam, true, true)
         })
       })
     })
@@ -355,15 +361,23 @@ export function emitSoaDriverSubprogram(
 
     // 6. Вставка без аллокации от Array.prototype.splice
     block(`function insert(idx, ${itParam}, ${idxParam})`, () => {
-      declareLocalTempRegs()
       line(`const __oldLen = __roots.length;`)
-      line(`__roots.length = __oldLen + 1; __roots.copyWithin(idx + 1, idx, __oldLen);`)
 
-      for (const r of activeColRegs) {
-        line(`_c${r}.length = __oldLen + 1; _c${r}.copyWithin(idx + 1, idx, __oldLen);`)
-      }
+      block(`if (idx < __oldLen)`, () => {
+        declareLocalTempRegs(false)
+        line(`__roots.push(__roots[__oldLen - 1]); __roots.copyWithin(idx + 1, idx, __oldLen - 1);`)
 
-      emitRowMountBody('idx', false)
+        for (const r of activeColRegs) {
+          line(`_c${r}.push(_c${r}[__oldLen - 1]); _c${r}.copyWithin(idx + 1, idx, __oldLen - 1);`)
+        }
+
+        emitRowMountBody('idx', false, false)
+      })
+
+      block('else', () => {
+        declareLocalTempRegs(true)
+        emitRowMountBody('idx', false, true)
+      })
     })
 
     // 7. Мгновенная очистка
