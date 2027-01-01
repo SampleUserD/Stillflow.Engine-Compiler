@@ -126,6 +126,7 @@ export const domTemplatesCodegenPlugin: CodegenPlugin = {
       } else {
         ctx.line(`${ctx.reg(inst.target)}.setAttribute(${JSON.stringify(inst.name)}, ${ctx.expr(inst.exprId)});`)
       }
+
       return true
     }
 
