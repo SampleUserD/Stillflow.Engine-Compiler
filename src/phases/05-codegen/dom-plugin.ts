@@ -4,6 +4,8 @@ import {
   LirTemplateProps,
   LirUnmountInstruction,
   RegId,
+  ForFlags,
+  IfFlags
 } from '../04-lir/types'
 import { CodegenContext, CodegenPlugin, emitNavTrie, spFn, tplVar } from './emit-soa'
 
@@ -181,8 +183,19 @@ export const domControlFlowCodegenPlugin: CodegenPlugin = {
     if (inst.op === 'MOUNT_FOR') {
       const helper = ctx.requireForHelper(inst.flags)
       const p = fmtParent(inst.parent, ctx.reg)
-      const isExclusive = (inst.flags & 2) !== 0 // ForFlags.IS_EXCLUSIVE
-      const driverFn = spFn(ctx.uid, inst.itemSpId)
+      const isSoa = (inst.flags & ForFlags.IS_SOA) !== 0
+      const isExclusive = (inst.flags & ForFlags.IS_EXCLUSIVE) !== 0
+      const itemSp = ctx.graph.get(inst.itemSpId)
+      const captured = ((itemSp?.props as { capturedParams?: readonly number[] } | undefined)?.capturedParams ?? [])
+        .map((id) => ctx.mangle(id as any))
+
+      const driverFn =
+        captured.length > 0
+          ? isSoa
+            ? `() => ${spFn(ctx.uid, inst.itemSpId)}(${captured.join(', ')})`
+            : `($p, $b, $it, $idx) => ${spFn(ctx.uid, inst.itemSpId)}($p, $b, $it, $idx, ${captured.join(', ')})`
+          : spFn(ctx.uid, inst.itemSpId)
+
       const collCode = ctx.expr(inst.collectionExprId)
 
       if (isExclusive) {
@@ -204,16 +217,19 @@ export const domControlFlowCodegenPlugin: CodegenPlugin = {
     if (inst.op === 'MOUNT_IF') {
       const helper = ctx.requireIfHelper(inst.flags)
       const p = fmtParent(inst.parent, ctx.reg)
-      const isExclusive = (inst.flags & 1) !== 0 // IfFlags.IS_EXCLUSIVE
+      const isExclusive = (inst.flags & IfFlags.IS_EXCLUSIVE) !== 0
 
       const branchesCode = inst.branches
         .map((b) => {
           const spNode = ctx.graph.get(b.spId)
-          const captured = ((spNode?.props as { capturedParams?: readonly number[] } | undefined)?.capturedParams ?? [])
-            .map((id) => ctx.mangle(id as any))
+          const spProps = spNode?.props as { needsBefore?: boolean; capturedParams?: readonly number[] } | undefined
+          const captured = (spProps?.capturedParams ?? []).map((id) => ctx.mangle(id as any))
           const extraArgs = captured.length > 0 ? `, ${captured.join(', ')}` : ''
           const condFn = b.condExprId !== null ? `() => Boolean(${ctx.expr(b.condExprId)})` : 'null'
-          return `{ cond: ${condFn}, mount: ($p, $b) => ${spFn(ctx.uid, b.spId)}($p, $b${extraArgs}) }`
+
+          return spProps?.needsBefore
+            ? `{ cond: ${condFn}, mount: ($p, $b) => ${spFn(ctx.uid, b.spId)}($p, $b${extraArgs}) }`
+            : `{ cond: ${condFn}, mount: ($p) => ${spFn(ctx.uid, b.spId)}($p${extraArgs}) }`
         })
         .join(', ')
 

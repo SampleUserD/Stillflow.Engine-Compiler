@@ -27,6 +27,10 @@ export namespace StillflowJSX {
     key?: string | number
   }
 
+  type AnyFunction = (...args: any[]) => any
+
+  export type LibraryManagedAttributes<C, P> = C extends AnyFunction ? Record<string, any> : P
+
   export interface ElementChildrenAttribute {
     children: {}
   }

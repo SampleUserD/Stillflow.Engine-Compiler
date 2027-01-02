@@ -225,6 +225,7 @@ export function generateModuleCodeFromGraph(
 
     block(`${fnHeader}(${sigParts.join(', ')})`, () => {
       // Локальные $self-переменные для динамических инстансов (циклы и рекурсивные компоненты)
+      // Локальные $self-переменные для динамических инстансов (циклы и рекурсивные компоненты)
       if (
         sp.kind === 'loop-item' ||
         sp.kind === 'soa-driver' ||
@@ -239,14 +240,18 @@ export function generateModuleCodeFromGraph(
           if (symProps.kind !== 'reactive_var') continue
 
           const ctxTargetId = graph.getTargetsOf(symNode.id, 'binds_to')[0]
+          const ctxKind = ctxTargetId !== undefined
+            ? (graph.get(ctxTargetId)?.props as { kind?: string } | undefined)?.kind
+            : undefined
 
-          if (ctxTargetId === sp.contextSymbolId) {
+          if (ctxKind !== 'root_ctx' && ctxTargetId === sp.contextSymbolId) {
             const varName = mangleSymbol(symNode.id)
             const initCode = formatInitAst(symProps.initAst, symNode.id)
             line(`let ${varName} = ${initCode};`)
           }
         }
       }
+
 
       if (sp.registerCount > 0) {
         const regs = Array.from({ length: sp.registerCount }, (_, r) => `_r${r}`)
@@ -320,7 +325,7 @@ export function generateModuleCodeFromGraph(
         }, ';')
       }
 
-      if (isEntry) {
+      if (isEntry && requiredSfEvents.size > 0) {
         line('__sf_root_update = _update;')
       }
 

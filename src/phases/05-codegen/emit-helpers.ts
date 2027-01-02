@@ -300,7 +300,7 @@ export function __if_${flags}(${isExclusive ? '$target' : '$anchor'}, branches) 
       }
       activeIdx = nextIdx;
       activeUpdate = nextIdx !== -1
-        ? branches[nextIdx].mount(${isExclusive ? '$target, null' : '$anchor.parentNode, $anchor'}, ...capturedArgs)
+        ? branches[nextIdx].mount(${isExclusive ? '$target' : '$anchor.parentNode, $anchor'}, ...capturedArgs)
         : null;
     } else if (activeUpdate) {
       activeUpdate(dirty, ...capturedArgs);
